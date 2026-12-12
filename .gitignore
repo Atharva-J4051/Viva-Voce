@@ -26,3 +26,7 @@ htmlcov/
 # Local LLM cache
 .llm_cache/
 
+# Vercel local state
+.vercel/
+
+

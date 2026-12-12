@@ -22,7 +22,9 @@ from app.services.ingestion.errors import (
     RepoTooLargeError,
 )
 from app.services.ingestion.repo_ingestor import IngestedFile, IngestedRepository
+from app.services.session_store import FileBackedSessionStore
 from app.services.viva.models import AnswerType, AssessmentLabel
+from app.services.viva.session_engine import VivaSessionEngine
 
 
 def _sample_ingested_repo(
@@ -225,3 +227,27 @@ def test_full_http_viva_lifecycle_with_mocked_ingestion() -> None:
     missing = client.get("/api/v1/sessions/does-not-exist")
     assert missing.status_code == 404
     assert missing.json()["error"]["code"] == "SESSION_NOT_FOUND"
+
+
+def test_file_backed_session_store_persists_across_instances(tmp_path: Path) -> None:
+    engine_1 = VivaSessionEngine(store=FileBackedSessionStore(base_dir=tmp_path))
+    app_1 = create_app(
+        repo_ingestor=lambda url: _sample_ingested_repo(url, num_python_files=3),
+        session_engine=engine_1,
+    )
+    client_1 = TestClient(app_1)
+    created = client_1.post(
+        "/api/v1/sessions",
+        json={"github_url": "https://github.com/example-team/sample-app"},
+    ).json()
+    session_id = created["session_id"]
+
+    # New engine + store pointing to same directory should load persisted session seamlessly
+    engine_2 = VivaSessionEngine(store=FileBackedSessionStore(base_dir=tmp_path))
+    app_2 = create_app(session_engine=engine_2)
+    client_2 = TestClient(app_2)
+    fetched = client_2.get(f"/api/v1/sessions/{session_id}")
+    assert fetched.status_code == 200
+    assert fetched.json()["session_id"] == session_id
+    assert fetched.json()["active_question"]["question_id"] == "q_1"
+

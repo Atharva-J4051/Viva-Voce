@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import io
 import os
 import stat
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
 import pytest
 
 _BACKEND_DIR = str(Path(__file__).resolve().parents[1])
@@ -276,3 +279,86 @@ def test_symlink_escape_is_rejected_during_path_resolution_and_scan(tmp_path: Pa
                 resolve_safe_repo_path(repo, "leak.py")
             with pytest.raises(IngestionSecurityError):
                 scan_repository_directory(repo, repo_url="https://github.com/example-org/sym")
+
+
+def _build_zip_bytes(entries: list[tuple[str, bytes | str, int | None]]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data, mode in entries:
+            info = zipfile.ZipInfo(name)
+            if mode is not None:
+                info.external_attr = (mode & 0xFFFF) << 16
+            raw = data.encode("utf-8") if isinstance(data, str) else data
+            zf.writestr(info, raw)
+    return buf.getvalue()
+
+
+def test_zipball_fallback_when_git_missing_extracts_filtered_repo_and_cleans_up(
+    tmp_path: Path,
+) -> None:
+    created_temp_dirs: list[Path] = []
+
+    def fake_mkdtemp(prefix: str = "") -> str:
+        d = tmp_path / f"{prefix}zip"
+        d.mkdir(parents=True, exist_ok=True)
+        created_temp_dirs.append(d)
+        return str(d)
+
+    zip_bytes = _build_zip_bytes(
+        [
+            ("owner-demo-abc123/app/main.py", "def run():\n    return 1\n", None),
+            ("owner-demo-abc123/node_modules/pkg/index.js", "module.exports = {};", None),
+            ("owner-demo-abc123/package-lock.json", "{}", None),
+        ]
+    )
+
+    transport = httpx.MockTransport(lambda _req: httpx.Response(200, content=zip_bytes))
+    client_factory = lambda **kwargs: httpx.Client(transport=transport, **kwargs)
+
+    def missing_git_runner(*_args, **_kwargs):
+        raise FileNotFoundError("git not found")
+
+    with patch("app.services.ingestion.repo_ingestor.tempfile.mkdtemp", side_effect=fake_mkdtemp):
+        result = ingest_github_repository(
+            "https://github.com/example-org/demo-zip",
+            runner=missing_git_runner,
+            http_client_factory=client_factory,
+        )
+
+    assert [f.relative_path for f in result.files] == ["app/main.py"]
+    assert created_temp_dirs and not created_temp_dirs[0].exists()
+
+
+def test_zipball_fallback_rejects_traversal_symlinks_and_private_repos(tmp_path: Path) -> None:
+    def missing_git_runner(*_args, **_kwargs):
+        raise FileNotFoundError("git not found")
+
+    # 1. 404 -> RepoNotFoundOrPrivateError
+    t_404 = httpx.MockTransport(lambda _req: httpx.Response(404))
+    with pytest.raises(RepoNotFoundOrPrivateError):
+        ingest_github_repository(
+            "https://github.com/example-org/private",
+            runner=missing_git_runner,
+            http_client_factory=lambda **kw: httpx.Client(transport=t_404, **kw),
+        )
+
+    # 2. Traversal entry -> IngestionSecurityError
+    traversal_zip = _build_zip_bytes([("../escape.py", "x = 1", None)])
+    t_trav = httpx.MockTransport(lambda _req: httpx.Response(200, content=traversal_zip))
+    with pytest.raises(IngestionSecurityError):
+        ingest_github_repository(
+            "https://github.com/example-org/trav",
+            runner=missing_git_runner,
+            http_client_factory=lambda **kw: httpx.Client(transport=t_trav, **kw),
+        )
+
+    # 3. Symlink entry -> IngestionSecurityError
+    symlink_zip = _build_zip_bytes([("owner-demo/link.py", "/etc/passwd", 0o120777)])
+    t_sym = httpx.MockTransport(lambda _req: httpx.Response(200, content=symlink_zip))
+    with pytest.raises(IngestionSecurityError):
+        ingest_github_repository(
+            "https://github.com/example-org/sym",
+            runner=missing_git_runner,
+            http_client_factory=lambda **kw: httpx.Client(transport=t_sym, **kw),
+        )
+

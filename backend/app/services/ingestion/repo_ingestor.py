@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import shutil
 import stat
 import subprocess
 import tempfile
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+import httpx
 
 from app.services.ingestion.errors import (
     IngestionSecurityError,
@@ -403,13 +407,182 @@ def _classify_git_clone_failure(stderr: str) -> Exception:
     return RepoCloneFailedError()
 
 
+def _normalize_zip_entry_parts(raw_name: str, *, strip_root_prefix: bool) -> list[str] | None:
+    """Validate and normalize a zip archive entry path without writing outside root."""
+    if not raw_name or "\x00" in raw_name or "\\" in raw_name:
+        raise IngestionSecurityError("Repository archive contains unsafe path characters.")
+    if raw_name.startswith("/"):
+        raise IngestionSecurityError("Repository archive contains an absolute path.")
+
+    parts = [part for part in PurePosixPath(raw_name).parts if part not in {"", "."}]
+    if any(part == ".." for part in parts):
+        raise IngestionSecurityError("Repository archive contains path traversal segments.")
+    if parts and ":" in parts[0]:
+        raise IngestionSecurityError("Repository archive contains a drive-qualified path.")
+
+    if strip_root_prefix:
+        parts = parts[1:]
+    if not parts:
+        return None
+    return parts
+
+
+def _extract_github_zipball(
+    archive_bytes: bytes,
+    clone_dir: Path,
+    *,
+    limits: IngestionLimits,
+) -> int:
+    """Safely extract filtered text files from a GitHub zipball into `clone_dir`.
+
+    Returns the count of oversized files skipped before extraction.
+    """
+    skipped_oversized = 0
+    seen_file_count = 0
+    total_extracted_bytes = 0
+    clone_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as zf:
+            infos = zf.infolist()
+            top_prefixes = {
+                PurePosixPath(info.filename).parts[0]
+                for info in infos
+                if info.filename and not info.filename.startswith("/") and PurePosixPath(info.filename).parts
+            }
+            strip_root_prefix = len(top_prefixes) == 1
+
+            for info in infos:
+                # Detect symlink entries in Unix mode bits of external_attr
+                unix_mode = (info.external_attr >> 16) & 0o170000
+                if unix_mode == 0o120000:
+                    raise IngestionSecurityError(
+                        "Repository archive contains a symlink entry."
+                    )
+
+                if info.is_dir():
+                    continue
+
+                parts = _normalize_zip_entry_parts(
+                    info.filename, strip_root_prefix=strip_root_prefix
+                )
+                if not parts:
+                    continue
+
+                if any(part in IGNORED_DIRS for part in parts[:-1]):
+                    continue
+
+                filename = parts[-1]
+                if _is_ignored_file(filename):
+                    continue
+
+                seen_file_count += 1
+                if seen_file_count > limits.max_file_count:
+                    raise RepoTooLargeError(
+                        f"Repository exceeds maximum allowed file count ({limits.max_file_count}).",
+                        details={"max_file_count": limits.max_file_count},
+                    )
+
+                if info.file_size > limits.max_file_bytes:
+                    skipped_oversized += 1
+                    continue
+
+                if total_extracted_bytes + info.file_size > limits.max_total_bytes:
+                    raise RepoTooLargeError(
+                        f"Repository exceeds maximum total size limit ({limits.max_total_bytes} bytes).",
+                        details={"max_total_bytes": limits.max_total_bytes},
+                    )
+
+                rel_posix = "/".join(parts)
+                dest_path = resolve_safe_repo_path(clone_dir, rel_posix)
+                dest_path.parent.mkdir(parents=True, exist_ok=True)
+
+                with zf.open(info, "r") as src:
+                    data = src.read(limits.max_file_bytes + 1)
+                if len(data) > limits.max_file_bytes:
+                    skipped_oversized += 1
+                    continue
+
+                total_extracted_bytes += len(data)
+                dest_path.write_bytes(data)
+    except zipfile.BadZipFile as exc:
+        raise RepoCloneFailedError("Downloaded repository archive was invalid.") from exc
+
+    return skipped_oversized
+
+
+def _ingest_via_github_zipball(
+    repo_ref: GitHubRepoRef,
+    clone_dir: Path,
+    *,
+    limits: IngestionLimits,
+    http_client_factory: Callable[..., httpx.Client] = httpx.Client,
+) -> IngestedRepository:
+    """Download and scan a public GitHub repo zipball when `git` CLI is unavailable."""
+    zip_url = f"https://api.github.com/repos/{repo_ref.owner}/{repo_ref.repo}/zipball"
+    max_archive_bytes = max(limits.max_total_bytes * 5, 25_000_000)
+
+    try:
+        with http_client_factory(
+            follow_redirects=True,
+            timeout=limits.clone_timeout_seconds,
+        ) as client:
+            resp = client.get(
+                zip_url,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "VivaVoce-AI",
+                },
+            )
+    except httpx.TimeoutException as exc:
+        logger.warning("GitHub zipball download timed out for %s", repo_ref.normalized_url)
+        raise IngestionTimeoutError(limits.clone_timeout_seconds) from exc
+    except httpx.HTTPError as exc:
+        logger.warning("GitHub zipball HTTP error for %s", repo_ref.normalized_url)
+        raise RepoCloneFailedError("Failed to download public GitHub repository archive.") from exc
+
+    if resp.status_code in {401, 403, 404}:
+        raise RepoNotFoundOrPrivateError()
+    if resp.status_code != 200:
+        raise RepoCloneFailedError()
+
+    archive_bytes = resp.content
+    if len(archive_bytes) > max_archive_bytes:
+        raise RepoTooLargeError(
+            f"Repository archive exceeds maximum allowed download size ({max_archive_bytes} bytes).",
+            details={"max_archive_bytes": max_archive_bytes},
+        )
+
+    skipped_oversized = _extract_github_zipball(archive_bytes, clone_dir, limits=limits)
+    ingested = scan_repository_directory(
+        clone_dir,
+        repo_url=repo_ref.normalized_url,
+        limits=limits,
+    )
+    if skipped_oversized > 0:
+        combined_warnings = list(ingested.warnings)
+        combined_warnings.append(
+            f"Skipped {skipped_oversized} file(s) exceeding {limits.max_file_bytes} bytes."
+        )
+        ingested = IngestedRepository(
+            repo_url=ingested.repo_url,
+            default_branch=ingested.default_branch,
+            files=ingested.files,
+            skipped_files_count=ingested.skipped_files_count + skipped_oversized,
+            skipped_oversized_count=ingested.skipped_oversized_count + skipped_oversized,
+            warnings=combined_warnings,
+        )
+    return ingested
+
+
 def ingest_github_repository(
     raw_url: str,
     *,
     limits: IngestionLimits | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    http_client_factory: Callable[..., httpx.Client] = httpx.Client,
 ) -> IngestedRepository:
-    """Validate URL, shallow-clone public repo into an isolated temp dir, filter, and clean up."""
+    """Validate URL, clone (or zipball-fetch if git unavailable) into isolated temp dir, filter, and clean up."""
     repo_ref: GitHubRepoRef = validate_github_url(raw_url)
     active_limits = limits or IngestionLimits()
 
@@ -436,22 +609,42 @@ def ingest_github_repository(
     ]
 
     try:
-        try:
-            proc = runner(
-                cmd,
-                shell=False,
-                capture_output=True,
-                text=True,
-                timeout=active_limits.clone_timeout_seconds,
-                env=git_env,
-                check=False,
+        use_zipball_fallback = runner is subprocess.run and shutil.which("git") is None
+        if not use_zipball_fallback:
+            try:
+                proc = runner(
+                    cmd,
+                    shell=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=active_limits.clone_timeout_seconds,
+                    env=git_env,
+                    check=False,
+                )
+            except FileNotFoundError:
+                use_zipball_fallback = True
+            except subprocess.TimeoutExpired as exc:
+                logger.warning("Git clone timed out for %s", repo_ref.normalized_url)
+                raise IngestionTimeoutError(active_limits.clone_timeout_seconds) from exc
+            except OSError as exc:
+                logger.error("Git executable error during ingestion for %s", repo_ref.normalized_url)
+                raise RepoCloneFailedError("Git client failed to execute clone command.") from exc
+
+        if use_zipball_fallback:
+            ingested = _ingest_via_github_zipball(
+                repo_ref,
+                clone_dir,
+                limits=active_limits,
+                http_client_factory=http_client_factory,
             )
-        except subprocess.TimeoutExpired as exc:
-            logger.warning("Git clone timed out for %s", repo_ref.normalized_url)
-            raise IngestionTimeoutError(active_limits.clone_timeout_seconds) from exc
-        except OSError as exc:
-            logger.error("Git executable error during ingestion for %s", repo_ref.normalized_url)
-            raise RepoCloneFailedError("Git client failed to execute clone command.") from exc
+            logger.info(
+                "Ingested public repository via zipball %s (kept=%d, skipped=%d, oversized=%d)",
+                repo_ref.normalized_url,
+                len(ingested.files),
+                ingested.skipped_files_count,
+                ingested.skipped_oversized_count,
+            )
+            return ingested
 
         if proc.returncode != 0:
             logger.warning(

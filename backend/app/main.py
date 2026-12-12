@@ -23,6 +23,7 @@ from app.services.ingestion.repo_ingestor import (
     IngestionLimits,
     ingest_github_repository,
 )
+from app.services.session_store import FileBackedSessionStore
 from app.services.viva.gemini_adapter import build_gemini_adapter
 from app.services.viva.report_builder import VivaReportBuilder
 from app.services.viva.session_engine import VivaSessionEngine, SessionEngineError
@@ -96,6 +97,7 @@ def create_app(
                 "using deterministic viva fallbacks."
             )
         application.state.session_engine = VivaSessionEngine(
+            store=FileBackedSessionStore(),
             question_llm=gemini_adapter,
             evaluator_llm=gemini_adapter,
             report_builder=VivaReportBuilder(llm_client=gemini_adapter),

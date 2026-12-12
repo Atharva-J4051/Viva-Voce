@@ -578,3 +578,68 @@ def test_exact_evidence_intervals_accept_contained_and_reject_outside_or_gap() -
     )
     assert len(llm_span.calls) == 2
     assert any("fallback" in lim.lower() for lim in report_span.limitations)
+
+
+def test_empty_conceptual_clarity_code_evidence_is_grounded_from_transcript_refs() -> None:
+    questions = _make_questions()
+    turns = _make_turns(questions)
+    payload = _valid_llm_assessment(questions)
+    payload["rubric"][0]["code_evidence"] = []
+    payload["rubric"][0]["transcript_refs"] = ["q_1", "q_1_fu_1", "q_2"]
+
+    llm = StubReportLLM([payload])
+    report = build_viva_report(
+        session_id="sess-cc-backfill",
+        repo_url=REPO_URL,
+        questions=questions,
+        turns=turns,
+        llm_client=llm,
+    )
+
+    assert len(llm.calls) == 1
+    assert not any("fallback" in lim.lower() for lim in report.limitations)
+    by_dim = {item.dimension: item for item in report.rubric}
+    cc = by_dim[RubricDimension.CONCEPTUAL_CLARITY]
+    assert cc.score == 3
+    assert [(ref.file_path, ref.symbol_name, ref.start_line, ref.end_line) for ref in cc.code_evidence] == [
+        ("app/auth.py", "verify_token", 14, 17),
+        ("app/service.py", "process_order", 10, 13),
+    ]
+    assert by_dim[RubricDimension.EDGE_CASE_AWARENESS].insufficient_evidence is True
+    assert by_dim[RubricDimension.EDGE_CASE_AWARENESS].code_evidence == []
+
+
+def test_assessable_dimension_missing_both_code_evidence_and_refs_retries_then_falls_back() -> None:
+    questions = _make_questions()
+    turns = _make_turns(questions)
+    missing_both = _valid_llm_assessment(questions)
+    missing_both["rubric"][0]["transcript_refs"] = []
+    missing_both["rubric"][0]["code_evidence"] = []
+
+    valid = _valid_llm_assessment(questions)
+    llm_retry_ok = StubReportLLM([missing_both, valid])
+    report_ok = build_viva_report(
+        session_id="sess-cc-retry-ok",
+        repo_url=REPO_URL,
+        questions=questions,
+        turns=turns,
+        llm_client=llm_retry_ok,
+    )
+    assert len(llm_retry_ok.calls) == 2
+    assert llm_retry_ok.calls[1]["previous_errors"] is not None
+    assert not any("fallback" in lim.lower() for lim in report_ok.limitations)
+    assert len(report_ok.rubric[0].code_evidence) == 2
+
+    llm_retry_fail = StubReportLLM([missing_both, missing_both])
+    report_fb = build_viva_report(
+        session_id="sess-cc-retry-fb",
+        repo_url=REPO_URL,
+        questions=questions,
+        turns=turns,
+        llm_client=llm_retry_fail,
+    )
+    assert len(llm_retry_fail.calls) == 2
+    assert any("fallback" in lim.lower() for lim in report_fb.limitations)
+    by_dim_fb = {item.dimension: item for item in report_fb.rubric}
+    assert by_dim_fb[RubricDimension.CONCEPTUAL_CLARITY].code_evidence
+

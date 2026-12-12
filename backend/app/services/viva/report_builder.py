@@ -135,13 +135,26 @@ def _validate_completed_turns(
 def _build_allowed_refs_and_evidence(
     questions: list[VivaQuestion],
     turns: list[QuestionTurn],
-) -> tuple[set[str], dict[tuple[str, str], list[tuple[int, int]]]]:
+) -> tuple[set[str], dict[tuple[str, str], list[tuple[int, int]]], dict[str, CodeReference]]:
     allowed_refs: set[str] = set()
     allowed_intervals: dict[tuple[str, str], list[tuple[int, int]]] = {}
+    ref_to_code: dict[str, CodeReference] = {}
     for question, turn in zip(questions, turns):
         allowed_refs.add(question.question_id)
+        ref_to_code[question.question_id] = CodeReference(
+            file_path=question.evidence.file_path,
+            symbol_name=question.evidence.symbol_name,
+            start_line=question.evidence.start_line,
+            end_line=question.evidence.end_line,
+        )
         if turn.followup is not None:
             allowed_refs.add(turn.followup.followup_id)
+            ref_to_code[turn.followup.followup_id] = CodeReference(
+                file_path=turn.followup.evidence.file_path,
+                symbol_name=turn.followup.evidence.symbol_name,
+                start_line=turn.followup.evidence.start_line,
+                end_line=turn.followup.evidence.end_line,
+            )
         for ev in (
             [question.evidence, turn.followup.evidence]
             if turn.followup is not None
@@ -152,7 +165,30 @@ def _build_allowed_refs_and_evidence(
             intervals = allowed_intervals.setdefault(key, [])
             if interval not in intervals:
                 intervals.append(interval)
-    return allowed_refs, allowed_intervals
+    return allowed_refs, allowed_intervals, ref_to_code
+
+
+def _resolve_code_evidence_from_refs(
+    transcript_refs: list[str],
+    ref_to_code: Mapping[str, CodeReference],
+) -> list[CodeReference]:
+    """Derive deduplicated verified CodeReference items from cited transcript refs."""
+    resolved: list[CodeReference] = []
+    seen_keys: set[tuple[str, str, int, int]] = set()
+    for ref in transcript_refs:
+        code_ref = ref_to_code.get(ref)
+        if code_ref is None:
+            continue
+        key = (
+            code_ref.file_path,
+            code_ref.symbol_name,
+            code_ref.start_line,
+            code_ref.end_line,
+        )
+        if key not in seen_keys:
+            seen_keys.add(key)
+            resolved.append(code_ref)
+    return resolved
 
 
 def _validate_llm_report_payload(
@@ -160,6 +196,7 @@ def _validate_llm_report_payload(
     *,
     allowed_refs: set[str],
     allowed_intervals: dict[tuple[str, str], list[tuple[int, int]]],
+    ref_to_code: Mapping[str, CodeReference] | None = None,
 ) -> LLMReportAssessmentPayload:
     if isinstance(raw_output, str):
         parsed = json.loads(raw_output)
@@ -177,6 +214,7 @@ def _validate_llm_report_payload(
     if _has_prohibited_claim(payload.overall_summary):
         raise ValueError("overall_summary must not claim cheating or authorship.")
 
+    normalized_rubric: list[RubricDimensionScore] = []
     for item in payload.rubric:
         if _has_prohibited_claim(item.rationale):
             raise ValueError(f"Rubric rationale for {item.dimension.value!r} contains prohibited claim.")
@@ -200,7 +238,22 @@ def _validate_llm_report_payload(
                     f"any verified interval {intervals} for {code_ref.file_path}:{code_ref.symbol_name}."
                 )
 
-    return payload
+        if not item.insufficient_evidence and not item.code_evidence:
+            grounded_refs = (
+                _resolve_code_evidence_from_refs(item.transcript_refs, ref_to_code)
+                if ref_to_code is not None
+                else []
+            )
+            if not grounded_refs:
+                raise ValueError(
+                    f"Rubric dimension {item.dimension.value!r} has insufficient_evidence=False "
+                    "but provided neither code_evidence nor resolvable transcript_refs."
+                )
+            item = item.model_copy(update={"code_evidence": grounded_refs})
+
+        normalized_rubric.append(item)
+
+    return payload.model_copy(update={"rubric": normalized_rubric})
 
 
 def _score_turn_outcome(turn: QuestionTurn) -> int | None:
@@ -403,7 +456,7 @@ def build_viva_report(
         )
         final_transcript = build_transcript(temp_session)
 
-    allowed_refs, allowed_intervals = _build_allowed_refs_and_evidence(questions, turns)
+    allowed_refs, allowed_intervals, ref_to_code = _build_allowed_refs_and_evidence(questions, turns)
     assessment: LLMReportAssessmentPayload | None = None
     warnings = list(analysis_warnings or [])
 
@@ -423,6 +476,7 @@ def build_viva_report(
                     raw,
                     allowed_refs=allowed_refs,
                     allowed_intervals=allowed_intervals,
+                    ref_to_code=ref_to_code,
                 )
                 break
             except Exception as exc:

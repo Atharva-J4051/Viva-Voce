@@ -15,13 +15,16 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.routes import ApiDomainError, router
 from app.config import Settings, get_settings
 from app.schemas.api import ErrorDetail, ErrorResponse
-from app.services.analyzer_interface import RepoAnalyzer, StubRepoAnalyzer
+from app.services.analyzer.python_ast_analyzer import PythonASTRepoAnalyzer
+from app.services.analyzer_interface import RepoAnalyzer
 from app.services.ingestion.errors import IngestionError
 from app.services.ingestion.repo_ingestor import (
     IngestedRepository,
     IngestionLimits,
     ingest_github_repository,
 )
+from app.services.viva.gemini_adapter import build_gemini_adapter
+from app.services.viva.report_builder import VivaReportBuilder
 from app.services.viva.session_engine import VivaSessionEngine, SessionEngineError
 
 logger = logging.getLogger(__name__)
@@ -80,8 +83,23 @@ def create_app(
     application.state.repo_ingestor = repo_ingestor or (
         lambda url: ingest_github_repository(url, limits=limits)
     )
-    application.state.repo_analyzer = repo_analyzer or StubRepoAnalyzer()
-    application.state.session_engine = session_engine or VivaSessionEngine()
+    application.state.repo_analyzer = (
+        repo_analyzer if repo_analyzer is not None else PythonASTRepoAnalyzer()
+    )
+    if session_engine is not None:
+        application.state.session_engine = session_engine
+    else:
+        gemini_adapter = build_gemini_adapter(active_settings)
+        if gemini_adapter is None:
+            logger.info(
+                "Gemini adapter inactive (no API key configured or provider disabled); "
+                "using deterministic viva fallbacks."
+            )
+        application.state.session_engine = VivaSessionEngine(
+            question_llm=gemini_adapter,
+            evaluator_llm=gemini_adapter,
+            report_builder=VivaReportBuilder(llm_client=gemini_adapter),
+        )
 
     @application.exception_handler(IngestionError)
     async def handle_ingestion_error(

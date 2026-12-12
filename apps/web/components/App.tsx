@@ -5,7 +5,6 @@ import { ApiError, type ErrorKind } from "@/lib/errors";
 import type { AnalyzeResponse, Api, Question, Report } from "@/lib/types";
 import { SUPPORTED_LANGUAGES } from "@/lib/validate";
 import Analysis from "./Analysis";
-import CursorAura from "./CursorAura";
 import ErrorNotice from "./ErrorNotice";
 import Home from "./Home";
 import Loading from "./Loading";
@@ -33,7 +32,6 @@ export default function App({ api = defaultApi, mock = IS_MOCK }: { api?: Api; m
   const [history, setHistory] = useState<Exchange[]>([]);
   const inFlight = useRef(false); // blocks duplicate requests, even on a fast double click
   const run = useRef(0); // ignores replies that arrive after the user starts over
-  const appRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     window.scrollTo?.(0, 0);
@@ -126,8 +124,7 @@ export default function App({ api = defaultApi, mock = IS_MOCK }: { api?: Api; m
     (a.files.length > 0 && a.languages.some((l) => SUPPORTED_LANGUAGES.includes(l.toLowerCase())));
 
   return (
-    <div ref={appRef} className={`app app-${screen.name === "home" ? "home" : "work"}`}>
-      <CursorAura hostRef={appRef} />
+    <div className={`app app-${screen.name === "home" ? "home" : "work"}`}>
       <header className="bar">
         <button className="brand" onClick={reset}>VivaVoce <span>AI</span></button>
         {screen.name === "home" ? (

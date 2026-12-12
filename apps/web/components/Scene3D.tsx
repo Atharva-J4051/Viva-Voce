@@ -2,24 +2,90 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 
-// Sample code drawn onto the floating sheets. Decorative only.
+// Sample code drawn onto the floating orbital sheets. Decorative only.
 const SHEETS = [
-  ["def withdraw(account, amount):", "    if amount > account.balance:", "        raise InsufficientFunds()",
-    "    account.balance -= amount", "    account.save()"],
-  ["export async function login(req) {", "  const user = await find(req.email);", "  if (!user) return deny();",
-    "  return sign(user.id);", "}"],
-  ["def get_db():", "    db = SessionLocal()", "    try:", "        yield db", "    finally:", "        db.close()"],
+  [
+    "def verify_token(token: str):",
+    "    if not token.strip():",
+    "        raise ValueError('Empty')",
+    "    return decode_claims(token)",
+    "    # validated line range",
+  ],
+  [
+    "export async function login(req) {",
+    "  const user = await find(req.email);",
+    "  if (!user) return deny();",
+    "  return signSession(user.id);",
+    "}",
+  ],
+  [
+    "def get_db():",
+    "    db = SessionLocal()",
+    "    try:",
+    "        yield db",
+    "    finally:",
+    "        db.close()",
+  ],
+  [
+    "def parse_limit(raw: str) -> int:",
+    "    qty = int(raw)",
+    "    if qty < 1 or qty > 50:",
+    "        raise ValueError('Bounds')",
+    "    return qty",
+  ],
 ];
-const W = 1024, H = 640, TOP = 110, STEP = 76;
+const W = 1024, H = 640, TOP = 112, STEP = 78;
 
 function drawSheet(ctx: CanvasRenderingContext2D, lines: string[], lit: number, sweep: number) {
-  ctx.fillStyle = "#ffffff";
+  const grad = ctx.createLinearGradient(0, 0, W, H);
+  grad.addColorStop(0, "#101635");
+  grad.addColorStop(1, "#090d22");
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = "#ffe14d";
-  ctx.fillRect(32, TOP + lit * STEP - 46, (W - 64) * sweep, 66);
-  ctx.fillStyle = "#171a33";
-  ctx.font = '38px "JetBrains Mono Variable", monospace';
-  lines.forEach((line, i) => ctx.fillText(line, 56, TOP + i * STEP));
+
+  // Subtle champagne-gold hairline frame
+  ctx.strokeStyle = "rgba(230, 193, 90, 0.45)";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 8, W - 16, H - 16);
+
+  // Window header dots
+  ctx.fillStyle = "rgba(230, 193, 90, 0.72)";
+  ctx.beginPath();
+  ctx.arc(44, 42, 7, 0, Math.PI * 2);
+  ctx.arc(70, 42, 7, 0, Math.PI * 2);
+  ctx.arc(96, 42, 7, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Animated champagne-gold line spotlight
+  const barWidth = (W - 64) * sweep;
+  if (barWidth > 1) {
+    ctx.fillStyle = "rgba(230, 193, 90, 0.20)";
+    ctx.fillRect(32, TOP + lit * STEP - 46, barWidth, 66);
+    ctx.fillStyle = "#e6c15a";
+    ctx.fillRect(32, TOP + lit * STEP - 46, 6, 66);
+  }
+
+  ctx.font = '36px "JetBrains Mono Variable", monospace';
+  lines.forEach((line, i) => {
+    ctx.fillStyle = i === lit ? "#f7df94" : "#dcd8ec";
+    ctx.fillText(line, 56, TOP + i * STEP);
+  });
+}
+
+function createParticleTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d")!;
+  const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, "rgba(247, 223, 148, 1)");
+  grad.addColorStop(0.35, "rgba(230, 193, 90, 0.55)");
+  grad.addColorStop(1, "rgba(230, 193, 90, 0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 interface Props { onSlow: () => void; allowFallback: boolean }
@@ -43,14 +109,70 @@ export default function Scene3D({ onSlow, allowFallback }: Props) {
     el.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0x1d2475, 9, 22);
-    const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 50);
-    camera.position.z = 10;
+    scene.fog = new THREE.Fog(0x080b18, 10, 26);
+    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 60);
+    camera.position.z = 11.2;
 
-    const geometry = new THREE.PlaneGeometry(4.6, 2.875);
-    const shadow = new THREE.MeshBasicMaterial({ color: 0x0c1045, transparent: true, opacity: 0.55 });
-    const spots: [number, number, number, number][] = [
-      [2.9, 0, 1, -0.28], [5.6, 3, -4, -0.5], [4.9, -3.4, -5, -0.2],
+    // Symmetrical orbital rig framing the centered Analyze dock
+    const rig = new THREE.Group();
+    scene.add(rig);
+
+    const ringGeoOuter = new THREE.TorusGeometry(4.85, 0.016, 12, 110);
+    const ringGeoInner = new THREE.TorusGeometry(3.85, 0.012, 12, 96);
+    const ringMatGold = new THREE.MeshBasicMaterial({
+      color: 0xe6c15a,
+      transparent: true,
+      opacity: 0.34,
+    });
+    const ringMatSapphire = new THREE.MeshBasicMaterial({
+      color: 0x6272e8,
+      transparent: true,
+      opacity: 0.28,
+    });
+    const outerRing = new THREE.Mesh(ringGeoOuter, ringMatGold);
+    outerRing.rotation.set(1.18, 0.28, 0);
+    outerRing.position.z = -1.6;
+    const innerRing = new THREE.Mesh(ringGeoInner, ringMatSapphire);
+    innerRing.rotation.set(-1.12, -0.34, 0.2);
+    innerRing.position.z = -1.8;
+    rig.add(outerRing, innerRing);
+
+    const gemGeo = new THREE.OctahedronGeometry(0.32, 0);
+    const gemMat = new THREE.MeshBasicMaterial({
+      color: 0xf7df94,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.36,
+    });
+    const gemSpots: [number, number, number][] = [
+      [-5.1, 0.15, -0.8],
+      [5.1, -0.1, -0.8],
+      [0, 3.6, -2.5],
+      [-2.8, -3.1, -2.0],
+      [2.9, 3.1, -2.2],
+    ];
+    const gems = gemSpots.map(([x, y, z]) => {
+      const m = new THREE.Mesh(gemGeo, gemMat);
+      m.position.set(x, y, z);
+      rig.add(m);
+      return { mesh: m, x, y, z };
+    });
+
+    const geometry = new THREE.PlaneGeometry(4.0, 2.5);
+    const shadow = new THREE.MeshBasicMaterial({ color: 0x03050d, transparent: true, opacity: 0.65 });
+    const glowFrameGeo = new THREE.PlaneGeometry(4.08, 2.58);
+    const glowFrameMat = new THREE.MeshBasicMaterial({
+      color: 0xe6c15a,
+      transparent: true,
+      opacity: 0.16,
+    });
+
+    // Positioned symmetrically around the centered Analyze card
+    const spots: [number, number, number, number, number][] = [
+      [-4.65, 1.85, -1.2, 0.34, 0.08],
+      [4.65, 1.7, -1.3, -0.34, 0.08],
+      [-4.25, -2.1, -2.6, 0.26, -0.07],
+      [4.3, -2.0, -2.7, -0.26, -0.07],
     ];
     const sheets = SHEETS.map((lines, i) => {
       const canvas = document.createElement("canvas");
@@ -63,31 +185,47 @@ export default function Scene3D({ onSlow, allowFallback }: Props) {
       const material = new THREE.MeshBasicMaterial({ map: texture });
       const group = new THREE.Group();
       const back = new THREE.Mesh(geometry, shadow);
-      back.position.set(0.22, -0.22, -0.12);
-      group.add(back, new THREE.Mesh(geometry, material));
-      const [x, y, z, turn] = spots[i];
+      back.position.set(0.18, -0.2, -0.14);
+      const aura = new THREE.Mesh(glowFrameGeo, glowFrameMat);
+      aura.position.z = -0.03;
+      group.add(back, aura, new THREE.Mesh(geometry, material));
+      const [x, y, z, turnY, turnX] = spots[i];
       group.position.set(x, y, z);
-      group.rotation.y = turn;
+      group.rotation.set(turnX, turnY, 0);
       scene.add(group);
-      return { group, ctx, texture, material, lines, x, y, turn, lit: -1, sweep: -1 };
+      return { group, ctx, texture, material, lines, x, y, z, turnY, turnX, lit: -1, sweep: -1 };
     });
 
-    // Loose highlighter strokes give the depth something to move against.
-    const stroke = new THREE.PlaneGeometry(0.7, 0.09);
-    const yellow = new THREE.MeshBasicMaterial({ color: 0xffe14d, side: THREE.DoubleSide });
-    const strokes = Array.from({ length: 36 }, (_, i) => {
-      const m = new THREE.Mesh(stroke, yellow);
-      const r = (n: number) => (Math.sin(i * 127.1 + n * 311.7) * 43758.5453) % 1; // stable layout
-      m.position.set(1 + Math.abs(r(1)) * 9, r(2) * 5, -3 - Math.abs(r(3)) * 9);
-      m.rotation.z = r(4);
-      scene.add(m);
-      return m;
+    // Shimmering champagne-gold dust orbiting around the center
+    const particleCount = 140;
+    const positions = new Float32Array(particleCount * 3);
+    for (let i = 0; i < particleCount; i++) {
+      const r = (n: number) => Math.abs((Math.sin(i * 127.1 + n * 311.7) * 43758.5453) % 1);
+      const angle = r(1) * Math.PI * 2;
+      const radius = 2.6 + r(2) * 5.8;
+      positions[i * 3] = Math.cos(angle) * radius;
+      positions[i * 3 + 1] = Math.sin(angle) * radius * 0.65;
+      positions[i * 3 + 2] = -0.5 - r(3) * 8.5;
+    }
+    const particleGeo = new THREE.BufferGeometry();
+    particleGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    const particleTexture = createParticleTexture();
+    const particleMat = new THREE.PointsMaterial({
+      size: 0.19,
+      map: particleTexture,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
+    const particles = new THREE.Points(particleGeo, particleMat);
+    rig.add(particles);
 
     const pointer = { x: 0, y: 0 };
+    const smoothPointer = { x: 0, y: 0 };
     const move = (e: PointerEvent) => {
-      pointer.x = e.clientX / window.innerWidth - 0.5;
-      pointer.y = e.clientY / window.innerHeight - 0.5;
+      pointer.x = e.clientX / (window.innerWidth || 1) - 0.5;
+      pointer.y = e.clientY / (window.innerHeight || 1) - 0.5;
     };
     window.addEventListener("pointermove", move, { passive: true });
 
@@ -96,12 +234,12 @@ export default function Scene3D({ onSlow, allowFallback }: Props) {
       if (!w || !h) return;
       renderer.setSize(w, h);
       camera.aspect = w / h;
-      // Shrink toward the right on narrower windows so the sheets stay clear of the text.
-      const fit = Math.min(1, camera.aspect / 1.95);
+      const fit = Math.min(1, camera.aspect / 1.8);
       sheets.forEach((s) => {
         s.group.position.x = s.x * fit;
-        s.group.scale.setScalar(fit);
+        s.group.scale.setScalar(0.86 * fit + 0.14);
       });
+      rig.scale.setScalar(0.82 * fit + 0.18);
       camera.updateProjectionMatrix();
     };
     const observer = new ResizeObserver(resize);
@@ -116,21 +254,38 @@ export default function Scene3D({ onSlow, allowFallback }: Props) {
       const dt = Math.min(delta, 0.05);
       time += dt;
 
+      smoothPointer.x += (pointer.x - smoothPointer.x) * 0.06;
+      smoothPointer.y += (pointer.y - smoothPointer.y) * 0.06;
+
       sheets.forEach((s, i) => {
-        s.group.position.y = s.y + Math.sin(time * 0.6 + i * 2) * 0.14;
-        s.group.rotation.y = s.turn + Math.sin(time * 0.35 + i) * 0.07;
-        const beat = time / 2.6 + i * 0.4;
+        s.group.position.y = s.y + Math.sin(time * 0.65 + i * 1.6) * 0.16;
+        s.group.rotation.y = s.turnY + Math.sin(time * 0.35 + i) * 0.06 + smoothPointer.x * 0.24;
+        s.group.rotation.x = s.turnX - smoothPointer.y * 0.18;
+        const beat = time / 2.4 + i * 0.45;
         const lit = Math.floor(beat) % s.lines.length;
         const sweep = Math.round(Math.min(1, (beat % 1) * 3) * 20) / 20;
-        // Redraw the texture only when the highlight visibly changes.
         if (lit !== s.lit || sweep !== s.sweep) {
           drawSheet(s.ctx, s.lines, (s.lit = lit), (s.sweep = sweep));
           s.texture.needsUpdate = true;
         }
       });
-      strokes.forEach((m, i) => { m.rotation.z += dt * (i % 2 ? 0.15 : -0.15); });
-      camera.position.x += (pointer.x * 1.4 - camera.position.x) * 0.04;
-      camera.position.y += (-pointer.y * 0.9 - camera.position.y) * 0.04;
+
+      outerRing.rotation.z = time * 0.08 + smoothPointer.x * 0.35;
+      outerRing.rotation.x = 1.18 + smoothPointer.y * 0.25;
+      innerRing.rotation.z = -time * 0.11 - smoothPointer.x * 0.3;
+      innerRing.rotation.y = -0.34 + smoothPointer.x * 0.22;
+
+      gems.forEach((g, i) => {
+        g.mesh.rotation.x += dt * (0.28 + i * 0.04);
+        g.mesh.rotation.y += dt * (0.34 + i * 0.03);
+        g.mesh.position.y = g.y + Math.sin(time * 0.8 + i) * 0.14;
+      });
+
+      particles.rotation.z = time * 0.025 + smoothPointer.x * 0.12;
+      particles.rotation.x = smoothPointer.y * 0.12;
+
+      camera.position.x += (smoothPointer.x * 2.1 - camera.position.x) * 0.05;
+      camera.position.y += (-smoothPointer.y * 1.35 - camera.position.y) * 0.05;
       camera.lookAt(0, 0, 0);
       renderer.render(scene, camera);
 
@@ -164,9 +319,18 @@ export default function Scene3D({ onSlow, allowFallback }: Props) {
       observer.disconnect();
       sheets.forEach((s) => { s.texture.dispose(); s.material.dispose(); });
       geometry.dispose();
-      stroke.dispose();
+      glowFrameGeo.dispose();
+      glowFrameMat.dispose();
       shadow.dispose();
-      yellow.dispose();
+      ringGeoOuter.dispose();
+      ringGeoInner.dispose();
+      ringMatGold.dispose();
+      ringMatSapphire.dispose();
+      gemGeo.dispose();
+      gemMat.dispose();
+      particleGeo.dispose();
+      particleTexture.dispose();
+      particleMat.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     };

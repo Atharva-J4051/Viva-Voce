@@ -93,18 +93,316 @@ describe("evidence and API errors", () => {
     expect(screen.getByText(/do not match/)).toBeInTheDocument();
   });
 
-  it("maps server replies to error kinds", async () => {
-    const api = createHttpApi("http://x");
+  it("maps server replies to error kinds and preserves backend messages", async () => {
+    const api = createHttpApi("http://localhost:8000");
     const reply = (body: string, status: number) =>
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status })));
-    reply("{}", 404);
-    await expect(api.analyze("u")).rejects.toMatchObject({ kind: "repo_unavailable" });
+
+    reply(JSON.stringify({ error: { code: "INVALID_GITHUB_URL", message: "Bad GitHub link.", details: {} } }), 400);
+    await expect(api.analyze("u")).rejects.toMatchObject({ kind: "invalid_url", detail: "Bad GitHub link." });
+
+    reply(JSON.stringify({ error: { code: "REPO_NOT_FOUND_OR_PRIVATE", message: "Repo is private.", details: {} } }), 404);
+    await expect(api.analyze("u")).rejects.toMatchObject({ kind: "repo_unavailable", detail: "Repo is private." });
+
+    reply(JSON.stringify({ error: { code: "INSUFFICIENT_CODE_EVIDENCE", message: "Need at least 3 Python functions.", details: {} } }), 422);
+    await expect(api.analyze("u")).rejects.toMatchObject({ kind: "unsupported", detail: "Need at least 3 Python functions." });
+
+    reply(JSON.stringify({ error: { code: "INGESTION_OR_LLM_TIMEOUT", message: "Clone timed out.", details: {} } }), 504);
+    await expect(api.analyze("u")).rejects.toMatchObject({ kind: "timeout", detail: "Clone timed out." });
+
+    reply(JSON.stringify({ error: { code: "SESSION_NOT_FOUND", message: "Missing session.", details: {} } }), 404);
+    await expect(api.report("s")).rejects.toMatchObject({ kind: "server", detail: "Missing session." });
+
+    reply(JSON.stringify({ error: { code: "INVALID_SESSION_STATE", message: "Must answer follow-up first.", details: {} } }), 409);
+    await expect(api.answer("s", "q_1", "ans", "main")).rejects.toMatchObject({ kind: "server", detail: "Must answer follow-up first." });
+
     reply("{}", 500);
     await expect(api.report("s")).rejects.toMatchObject({ kind: "server" });
+
     reply('{"session_id":1}', 200);
     await expect(api.analyze("u")).rejects.toMatchObject({ kind: "malformed" });
+
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("down")));
     await expect(api.analyze("u")).rejects.toMatchObject({ kind: "network" });
     vi.unstubAllGlobals();
+  });
+});
+
+describe("backend /api/v1 HTTP integration", () => {
+  it("calls /api/v1 endpoints, sends answer_type, maps DTOs, and renders full viva UI", async () => {
+    const q1Payload = {
+      question_id: "q_1",
+      parent_question_id: null,
+      order: 1,
+      turn_type: "main",
+      cognitive_tier: "code_walkthrough",
+      prompt: "Walk through verify_token when token is empty.",
+      evidence: {
+        hotspot_id: "hs_1",
+        file_path: "app/auth.py",
+        symbol_name: "verify_token",
+        start_line: 14,
+        end_line: 16,
+        snippet: "def verify_token(token: str):\n    if not token:\n        raise ValueError('empty')",
+      },
+    };
+    const q1FollowUpPayload = {
+      question_id: "q_1_fu_1",
+      parent_question_id: "q_1",
+      order: 1,
+      turn_type: "followup",
+      cognitive_tier: "code_walkthrough",
+      prompt: "Which exact exception is raised on line 16?",
+      evidence: q1Payload.evidence,
+    };
+    const q2Payload = {
+      question_id: "q_2",
+      parent_question_id: null,
+      order: 2,
+      turn_type: "main",
+      cognitive_tier: "design_rationale",
+      prompt: "Why does save_order check items before saving?",
+      evidence: {
+        hotspot_id: "hs_2",
+        file_path: "app/orders.py",
+        symbol_name: "save_order",
+        start_line: 5,
+        end_line: 7,
+        snippet: "def save_order(order: dict):\n    if not order:\n        return False",
+      },
+    };
+
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      requests.push({ url, method, body });
+
+      if (url === "http://localhost:8000/api/v1/sessions" && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            session_id: "sess-v1",
+            repo_url: "https://github.com/example-team/sample-app",
+            status: "in_progress",
+            total_questions: 2,
+            current_question_index: 0,
+            analysis_warnings: ["Static parsing inspected Python files only."],
+            active_question: q1Payload,
+          }),
+          { status: 201 },
+        );
+      }
+
+      if (url === "http://localhost:8000/api/v1/sessions/sess-v1/answers" && method === "POST") {
+        if (body.question_id === "q_1") {
+          return new Response(
+            JSON.stringify({
+              session_id: "sess-v1",
+              status: "awaiting_followup",
+              current_question_index: 0,
+              total_questions: 2,
+              last_evaluation: {
+                question_id: "q_1",
+                turn_type: "main",
+                assessment_label: "incomplete",
+                comprehension_summary: "Noted empty check; missed exception type.",
+              },
+              next_question: q1FollowUpPayload,
+            }),
+            { status: 200 },
+          );
+        }
+        if (body.question_id === "q_1_fu_1") {
+          return new Response(
+            JSON.stringify({
+              session_id: "sess-v1",
+              status: "in_progress",
+              current_question_index: 1,
+              total_questions: 2,
+              last_evaluation: {
+                question_id: "q_1_fu_1",
+                turn_type: "followup",
+                assessment_label: "sufficient",
+                comprehension_summary: "Correctly identified ValueError.",
+              },
+              next_question: q2Payload,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            session_id: "sess-v1",
+            status: "completed",
+            current_question_index: 1,
+            total_questions: 2,
+            last_evaluation: {
+              question_id: "q_2",
+              turn_type: "main",
+              assessment_label: "sufficient",
+              comprehension_summary: "Explained pre-save validation.",
+            },
+            next_question: null,
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url === "http://localhost:8000/api/v1/sessions/sess-v1/report" && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            session_id: "sess-v1",
+            repo_url: "https://github.com/example-team/sample-app",
+            generated_at: "2026-12-12T08:00:00Z",
+            overall_summary: "Clear explanation of validation paths.",
+            rubric: [
+              {
+                dimension: "conceptual_clarity",
+                label: "Conceptual Clarity",
+                score: 3,
+                insufficient_evidence: false,
+                rationale: "Explained token and order checks clearly.",
+                transcript_refs: ["q_1", "q_1_fu_1", "q_2"],
+                code_evidence: [{ file_path: "app/auth.py", symbol_name: "verify_token", start_line: 14, end_line: 16 }],
+              },
+              {
+                dimension: "architectural_reasoning",
+                label: "Architectural Reasoning",
+                score: 3,
+                insufficient_evidence: false,
+                rationale: "Explained pre-persistence guard.",
+                transcript_refs: ["q_2"],
+                code_evidence: [{ file_path: "app/orders.py", symbol_name: "save_order", start_line: 5, end_line: 7 }],
+              },
+              {
+                dimension: "code_comprehension",
+                label: "Code Comprehension",
+                score: 4,
+                insufficient_evidence: false,
+                rationale: "Traced execution accurately.",
+                transcript_refs: ["q_1", "q_1_fu_1"],
+                code_evidence: [{ file_path: "app/auth.py", symbol_name: "verify_token", start_line: 14, end_line: 16 }],
+              },
+              {
+                dimension: "edge_case_awareness",
+                label: "Edge-Case Awareness",
+                score: 0,
+                insufficient_evidence: true,
+                rationale: "Insufficient evidence for edge cases.",
+                transcript_refs: [],
+                code_evidence: [],
+              },
+            ],
+            transcript: [
+              {
+                question_id: "q_1",
+                order: 1,
+                cognitive_tier: "code_walkthrough",
+                question_prompt: q1Payload.prompt,
+                student_answer: "Checks empty token.",
+                assessment_label: "incomplete",
+                comprehension_summary: "Noted empty check.",
+                code_evidence: { file_path: "app/auth.py", symbol_name: "verify_token", start_line: 14, end_line: 16 },
+                followup: {
+                  followup_id: "q_1_fu_1",
+                  prompt: q1FollowUpPayload.prompt,
+                  student_answer: "Raises ValueError.",
+                  assessment_label: "sufficient",
+                  comprehension_summary: "Identified ValueError.",
+                },
+              },
+              {
+                question_id: "q_2",
+                order: 2,
+                cognitive_tier: "design_rationale",
+                question_prompt: q2Payload.prompt,
+                student_answer: "Avoids saving empty orders.",
+                assessment_label: "sufficient",
+                comprehension_summary: "Clear.",
+                code_evidence: { file_path: "app/orders.py", symbol_name: "save_order", start_line: 5, end_line: 7 },
+                followup: null,
+              },
+            ],
+            limitations: ["Only Python files were analyzed."],
+            human_review_note: "Requires human instructor review.",
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url === "http://localhost:8000/api/v1/sessions/sess-v1" && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            session_id: "sess-v1",
+            repo_url: "https://github.com/example-team/sample-app",
+            status: "in_progress",
+            total_questions: 2,
+            current_question_index: 0,
+            analysis_warnings: [],
+            active_question: q1Payload,
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response("{}", { status: 404 });
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const httpApi = createHttpApi("http://localhost:8000");
+
+      // Direct GET /api/v1/sessions/{id} test via api.start
+      const fetchedQ1 = await httpApi.start("sess-v1", 3);
+      expect(fetchedQ1.question_id).toBe("q_1");
+      expect(fetchedQ1.turn_type).toBe("main");
+
+      render(<App api={httpApi} mock={false} />);
+      enterUrl("https://github.com/example-team/sample-app");
+
+      expect(await screen.findByRole("heading", { level: 1, name: "example-team/sample-app" })).toBeInTheDocument();
+      expect(screen.getByText("Viva session ready")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Start viva" }));
+      await screen.findByText("Question 1 of 2");
+      expect(screen.getByText(q1Payload.prompt)).toBeInTheDocument();
+
+      await answer("Checks empty token.");
+      expect(await screen.findByText("Follow-up on your last answer")).toBeInTheDocument();
+
+      await answer("Raises ValueError.");
+      await screen.findByText("Question 2 of 2");
+
+      await answer("Avoids saving empty orders.");
+      expect(await screen.findByText("Viva report for example-team/sample-app")).toBeInTheDocument();
+      expect(screen.getByText("Clear explanation of validation paths.")).toBeInTheDocument();
+      expect(screen.getByText("Requires human instructor review.")).toBeInTheDocument();
+      expect(screen.getByText("Raises ValueError.")).toBeInTheDocument();
+
+      // Verify exact backend request payloads including answer_type
+      const answerCalls = requests.filter((r) => r.url.endsWith("/answers"));
+      expect(answerCalls.map((c) => c.body)).toEqual([
+        { question_id: "q_1", answer_type: "main", answer_text: "Checks empty token.", input_mode: "typed" },
+        { question_id: "q_1_fu_1", answer_type: "followup", answer_text: "Raises ValueError.", input_mode: "typed" },
+        { question_id: "q_2", answer_type: "main", answer_text: "Avoids saving empty orders.", input_mode: "typed" },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("disables mock mode when NEXT_PUBLIC_API_BASE_URL is configured", async () => {
+    const prev = process.env.NEXT_PUBLIC_API_BASE_URL;
+    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8000";
+    vi.resetModules();
+    try {
+      const apiMod = await import("@/lib/api");
+      expect(apiMod.IS_MOCK).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.NEXT_PUBLIC_API_BASE_URL;
+      else process.env.NEXT_PUBLIC_API_BASE_URL = prev;
+      vi.resetModules();
+    }
   });
 });

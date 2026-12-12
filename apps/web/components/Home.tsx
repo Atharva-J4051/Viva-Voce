@@ -15,10 +15,11 @@ interface Props {
   onAnalyze: (url: string) => void;
   busy: boolean;
   error: ErrorKind | null;
+  errorDetail?: string;
   onClearError: () => void;
 }
 
-export default function Home({ url, onUrl, onAnalyze, busy, error, onClearError }: Props) {
+export default function Home({ url, onUrl, onAnalyze, busy, error, errorDetail, onClearError }: Props) {
   const [invalid, setInvalid] = useState(false);
   const [mode, setMode] = useState<"full" | "lite">("lite");
   const [preference, setPreference] = useState<SceneEnv["preference"]>(null);
@@ -77,9 +78,9 @@ export default function Home({ url, onUrl, onAnalyze, busy, error, onClearError 
               onChange={(e) => { onUrl(e.target.value); setInvalid(false); onClearError(); }} />
             <button className="mark" type="submit" disabled={busy}>Analyze repository</button>
           </div>
-          {shown && <ErrorNotice kind={shown} id="repo-error" />}
+          {shown && <ErrorNotice kind={shown} detail={invalid ? undefined : errorDetail} id="repo-error" />}
         </form>
-        <p className="fine">Your code is read, never run. Python, JavaScript and TypeScript are supported.</p>
+        <p className="fine">Your code is read, never run. Python repositories are supported in this MVP.</p>
       </section>
 
       {mode === "lite" && <figure className="demo" aria-label="Example of a viva question about a highlighted line of code">

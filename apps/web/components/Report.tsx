@@ -14,7 +14,10 @@ export default function ReportView({ report, repoName, onRestart }:
   return (
     <div className="report">
       <div className="title">
-        <h1>Viva report for {repoName}</h1>
+        <div>
+          <h1>Viva report for {repoName}</h1>
+          {report.overall_summary && <p>{report.overall_summary}</p>}
+        </div>
         <button className="secondary" onClick={onRestart}>Try another repository</button>
       </div>
 
@@ -24,7 +27,7 @@ export default function ReportView({ report, repoName, onRestart }:
           const valid = item && item.score >= 0 && item.score <= 4;
           return (
             <li key={key}>
-              <h2>{tierLabel(key)}</h2>
+              <h2>{item?.label || tierLabel(key)}</h2>
               <p className="score">{valid ? <><b>{item.score}</b> out of 4</> : "Not scored"}</p>
               <span className="meter" aria-hidden="true">
                 {[1, 2, 3, 4].map((n) => <i key={n} className={valid && n <= item.score ? "on" : ""} />)}
@@ -43,6 +46,7 @@ export default function ReportView({ report, repoName, onRestart }:
           <article className={t.is_follow_up ? "turn follow" : "turn"} key={t.turn_id}>
             <h3>{t.turn_id}: {t.is_follow_up && "Follow-up: "}{t.question}</h3>
             <p>{t.answer}</p>
+            {t.comprehension_summary && <p className="muted">{t.comprehension_summary}</p>}
           </article>
         ))}
       </section>
@@ -53,7 +57,13 @@ export default function ReportView({ report, repoName, onRestart }:
           {report.evidence.map((e) => (
             <div key={e.evidence_id}>
               <p className="muted">{e.evidence_id}</p>
-              <CodeViewer evidence={e} />
+              {e.snippet ? (
+                <CodeViewer evidence={e} />
+              ) : (
+                <p className="path">
+                  {e.file_path}, {e.symbol}, lines {e.start_line} to {e.end_line}
+                </p>
+              )}
             </div>
           ))}
         </div>

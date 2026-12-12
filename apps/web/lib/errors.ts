@@ -17,7 +17,7 @@ export const ERROR_COPY: Record<ErrorKind, { title: string; help: string }> = {
   },
   unsupported: {
     title: "No supported code found",
-    help: "This version reads Python, JavaScript and TypeScript. Try a repository that uses one of these.",
+    help: "This MVP inspects Python (.py) repositories. Try a repository with supported Python files.",
   },
   server: {
     title: "The server ran into a problem",
@@ -34,8 +34,12 @@ export const ERROR_COPY: Record<ErrorKind, { title: string; help: string }> = {
 };
 
 export class ApiError extends Error {
-  constructor(public kind: ErrorKind) {
-    super(ERROR_COPY[kind].title);
+  constructor(
+    public kind: ErrorKind,
+    public detail?: string,
+    public code?: string,
+  ) {
+    super(detail || ERROR_COPY[kind].title);
     this.name = "ApiError";
   }
 }

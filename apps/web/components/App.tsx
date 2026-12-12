@@ -21,12 +21,13 @@ type Screen =
   | { name: "finished"; analysis: AnalyzeResponse }
   | { name: "report"; analysis: AnalyzeResponse; report: Report };
 
-const toKind = (e: unknown): ErrorKind => (e instanceof ApiError ? e.kind : "server");
+const toErrorState = (e: unknown): { kind: ErrorKind; detail?: string } =>
+  e instanceof ApiError ? { kind: e.kind, detail: e.detail } : { kind: "server" };
 
 export default function App({ api = defaultApi, mock = IS_MOCK }: { api?: Api; mock?: boolean }) {
   const [screen, setScreen] = useState<Screen>({ name: "home" });
   const [url, setUrl] = useState("");
-  const [error, setError] = useState<ErrorKind | null>(null);
+  const [error, setError] = useState<{ kind: ErrorKind; detail?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<Exchange[]>([]);
   const inFlight = useRef(false); // blocks duplicate requests, even on a fast double click
@@ -47,7 +48,7 @@ export default function App({ api = defaultApi, mock = IS_MOCK }: { api?: Api; m
       await work(isCurrent);
     } catch (e) {
       if (isCurrent()) {
-        setError(toKind(e));
+        setError(toErrorState(e));
         onFail?.();
       }
     } finally {
@@ -79,7 +80,8 @@ export default function App({ api = defaultApi, mock = IS_MOCK }: { api?: Api; m
 
   const startViva = (analysis: AnalyzeResponse) =>
     request(async (isCurrent) => {
-      const question = await api.start(analysis.session_id, QUESTION_COUNT);
+      const questionCount = analysis.total_questions ?? QUESTION_COUNT;
+      const question = analysis.active_question ?? (await api.start(analysis.session_id, questionCount));
       if (!isCurrent()) return;
       setHistory([]);
       setScreen({ name: "viva", analysis, question, number: 1, isFollowUp: false });
@@ -98,7 +100,8 @@ export default function App({ api = defaultApi, mock = IS_MOCK }: { api?: Api; m
     let accepted = false;
     let done = false;
     await request(async (isCurrent) => {
-      const res = await api.answer(analysis.session_id, question.question_id, text);
+      const answerType = question.turn_type ?? (isFollowUp ? "followup" : "main");
+      const res = await api.answer(analysis.session_id, question.question_id, text, answerType);
       if (!isCurrent()) return;
       accepted = true;
       setHistory((h) => [...h, { question: question.question, answer: text,
@@ -117,7 +120,8 @@ export default function App({ api = defaultApi, mock = IS_MOCK }: { api?: Api; m
   }
 
   const supported = (a: AnalyzeResponse) =>
-    a.files.length > 0 && a.languages.some((l) => SUPPORTED_LANGUAGES.includes(l.toLowerCase()));
+    Boolean(a.active_question) ||
+    (a.files.length > 0 && a.languages.some((l) => SUPPORTED_LANGUAGES.includes(l.toLowerCase())));
 
   return (
     <div className={`app app-${screen.name === "home" ? "home" : "work"}`}>
@@ -135,10 +139,10 @@ export default function App({ api = defaultApi, mock = IS_MOCK }: { api?: Api; m
         </p>
       )}
       <main>
-        {screen.name !== "home" && error && <ErrorNotice kind={error} />}
+        {screen.name !== "home" && error && <ErrorNotice kind={error.kind} detail={error.detail} />}
         {screen.name === "home" && (
-          <Home url={url} onUrl={setUrl} onAnalyze={analyze} busy={busy} error={error}
-            onClearError={() => setError(null)} />
+          <Home url={url} onUrl={setUrl} onAnalyze={analyze} busy={busy} error={error?.kind ?? null}
+            errorDetail={error?.detail} onClearError={() => setError(null)} />
         )}
         {screen.name === "loading" && <Loading url={screen.url} onCancel={reset} />}
         {screen.name === "analysis" && (
@@ -147,7 +151,7 @@ export default function App({ api = defaultApi, mock = IS_MOCK }: { api?: Api; m
         )}
         {screen.name === "viva" && (
           <Viva key={screen.question.question_id} question={screen.question} number={screen.number}
-            total={QUESTION_COUNT} isFollowUp={screen.isFollowUp} history={history} busy={busy} onSubmit={submit} />
+            total={screen.analysis.total_questions ?? QUESTION_COUNT} isFollowUp={screen.isFollowUp} history={history} busy={busy} onSubmit={submit} />
         )}
         {screen.name === "finished" && (
           <section className="sheet narrow" aria-live="polite">

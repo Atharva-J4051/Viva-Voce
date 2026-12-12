@@ -24,11 +24,18 @@ export default function Analysis({ analysis, supported, busy, onStart }: Props) 
       {!supported && (
         <div className="error" role="alert">
           <strong>No supported code found</strong>
-          <span>This version reads Python, JavaScript and TypeScript. Try another repository.</span>
+          <span>This version inspects Python (.py) repositories. Try another repository.</span>
         </div>
       )}
       {supported && skipped.length > 0 && (
         <p className="notice">Not analyzed: {skipped.join(", ")}. Questions will not cover these files.</p>
+      )}
+      {supported && analysis.analysis_warnings && analysis.analysis_warnings.length > 0 && (
+        <ul className="notice">
+          {analysis.analysis_warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
       )}
 
       {supported && (
@@ -47,21 +54,28 @@ export default function Analysis({ analysis, supported, busy, onStart }: Props) 
             </ul>
           </section>
           <section>
-            <h2>Files read</h2>
-            <ul className="files">
-              {analysis.files.map((f) => (
-                <li key={f.path}>
-                  <span className="path">{f.path}</span>
-                  <ul>
-                    {f.functions.map((fn) => (
-                      <li key={`${fn.name}:${fn.start_line}`}>
-                        {fn.name} <span className="muted">lines {fn.start_line} to {fn.end_line}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ))}
-            </ul>
+            <h2>{analysis.total_questions ? "Viva session ready" : "Files read"}</h2>
+            {analysis.total_questions ? (
+              <p>
+                {analysis.total_questions} grounded question{analysis.total_questions === 1 ? "" : "s"} prepared from{" "}
+                <span className="path">{analysis.repo_name}</span>.
+              </p>
+            ) : (
+              <ul className="files">
+                {analysis.files.map((f) => (
+                  <li key={f.path}>
+                    <span className="path">{f.path}</span>
+                    <ul>
+                      {f.functions.map((fn) => (
+                        <li key={`${fn.name}:${fn.start_line}`}>
+                          {fn.name} <span className="muted">lines {fn.start_line} to {fn.end_line}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         </div>
       )}

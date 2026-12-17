@@ -65,28 +65,41 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
     if (!authedPin) return;
     try {
       const listRes = await listJudgeExams(authedPin);
-      setExams(listRes.exams);
+      if (listRes.exams.length > 0) {
+        setExams(listRes.exams);
+      }
       const targetId = selectedId || listRes.exams[0]?.exam_id || "";
       if (targetId && targetId !== selectedId) {
         setSelectedId(targetId);
       }
       if (targetId) {
-        const jv = await getJudgeExamView(targetId, authedPin);
-        setView(jv);
-        if (jv.state === "finalized") {
-          const rep = await getJudgeFinalReport(targetId, authedPin);
-          setReport(rep);
-        } else {
-          setReport(null);
+        try {
+          const jv = await getJudgeExamView(targetId, authedPin);
+          setView(jv);
+          if (jv.state === "finalized") {
+            const rep = await getJudgeFinalReport(targetId, authedPin);
+            setReport(rep);
+          } else {
+            setReport(null);
+          }
+          setErrorMsg(null);
+        } catch (innerErr) {
+          // Transient worker miss on serverless hosts shouldn't clear active view
+          if (!view) {
+            setErrorMsg(
+              innerErr instanceof Error
+                ? innerErr.message
+                : "Could not load selected exam.",
+            );
+          }
         }
       }
-      setErrorMsg(null);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Could not refresh judge view.",
       );
     }
-  }, [authedPin, selectedId]);
+  }, [authedPin, selectedId, view]);
 
   useEffect(() => {
     if (!authedPin) return;

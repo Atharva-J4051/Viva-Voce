@@ -136,13 +136,28 @@ export function ExamRoom({ examId: initialId, autoDemo }: ExamRoomProps) {
     if (!exam || !consentChecked || entering) return;
     setEntering(true);
     setErrorMsg(null);
-    let fullscreenOk = false;
-    if (typeof document !== "undefined" && document.documentElement.requestFullscreen) {
+    let fullscreenOk = Boolean(
+      typeof document !== "undefined" && document.fullscreenElement,
+    );
+    if (
+      !fullscreenOk &&
+      typeof document !== "undefined" &&
+      document.documentElement.requestFullscreen &&
+      document.fullscreenEnabled !== false
+    ) {
       try {
-        await document.documentElement.requestFullscreen();
-        fullscreenOk = true;
+        await Promise.race([
+          document.documentElement.requestFullscreen(),
+          new Promise<never>((_, reject) =>
+            window.setTimeout(
+              () => reject(new Error("Fullscreen request timed out.")),
+              700,
+            ),
+          ),
+        ]);
+        fullscreenOk = Boolean(document.fullscreenElement);
       } catch {
-        fullscreenOk = false;
+        fullscreenOk = Boolean(document.fullscreenElement);
       }
     }
     try {

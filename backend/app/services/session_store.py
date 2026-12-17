@@ -18,6 +18,14 @@ logger = logging.getLogger(__name__)
 _SAFE_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
+def _session_progress_key(session: VivaSession) -> tuple[int, int, int, int]:
+    """Monotonic comparison key so stale reads never roll back session progression."""
+    turn_steps = sum(1 + (1 if turn.followup_answer else 0) for turn in session.transcript)
+    followup_pending = 1 if session.pending_followup is not None else 0
+    terminal = 1 if session.status.value in {"ready_for_report", "completed"} else 0
+    return (terminal, turn_steps, session.current_question_index, followup_pending)
+
+
 class _StoredSessionBundle(BaseModel):
     session: VivaSession
     analysis: RepoAnalysisOutput | None = None
@@ -115,6 +123,12 @@ class FileBackedSessionStore:
             if "BlobNotFoundError" not in type(exc).__name__:
                 logger.warning("Vercel Blob read failed (%s)", type(exc).__name__)
             return None
+        existing = self._sessions.get(session_id)
+        if existing is not None and _session_progress_key(existing) > _session_progress_key(bundle.session):
+            return _StoredSessionBundle(
+                session=existing,
+                analysis=self._analyses.get(session_id) or bundle.analysis,
+            )
         self._sessions[session_id] = bundle.session
         if bundle.analysis is not None:
             self._analyses[session_id] = bundle.analysis
@@ -151,6 +165,12 @@ class FileBackedSessionStore:
         except Exception as exc:
             logger.warning("Failed loading session file (%s)", type(exc).__name__)
             return None
+        existing = self._sessions.get(session_id)
+        if existing is not None and _session_progress_key(existing) > _session_progress_key(bundle.session):
+            return _StoredSessionBundle(
+                session=existing,
+                analysis=self._analyses.get(session_id) or bundle.analysis,
+            )
         self._sessions[session_id] = bundle.session
         if bundle.analysis is not None:
             self._analyses[session_id] = bundle.analysis

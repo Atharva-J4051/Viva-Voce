@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import type { Question } from "@/lib/types";
 import CodeViewer from "./CodeViewer";
 import VoiceButton from "./VoiceButton";
@@ -23,12 +23,44 @@ interface Props {
 
 export default function Viva({ question, number, total, isFollowUp, history, busy, onSubmit }: Props) {
   const [text, setText] = useState("");
+  const [speaking, setSpeaking] = useState(false);
+
+  useEffect(() => {
+    setSpeaking(false);
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [question.question_id]);
+
+  function toggleSpeak() {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (speaking) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(question.question);
+    u.rate = 0.98;
+    u.onend = () => setSpeaking(false);
+    u.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    window.speechSynthesis.speak(u);
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!text.trim() || busy) return;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+    }
     if (await onSubmit(text.trim())) setText("");
   }
+
+  const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window;
 
   return (
     <div className="viva">
@@ -52,7 +84,14 @@ export default function Viva({ question, number, total, isFollowUp, history, bus
             placeholder="Explain it as you would to your examiner."
             onChange={(e) => setText(e.target.value)} />
           <div className="actions">
-            <VoiceButton disabled={busy} onText={(t) => setText((old) => (old ? `${old} ${t}` : t))} />
+            <div className="voice-tools">
+              <VoiceButton disabled={busy} onText={(t) => setText((old) => (old ? `${old} ${t}` : t))} />
+              {canSpeak && (
+                <button type="button" className="secondary" onClick={toggleSpeak}>
+                  {speaking ? "Stop audio" : "Hear question"}
+                </button>
+              )}
+            </div>
             <button className="primary" type="submit" disabled={busy || !text.trim()}>
               {busy ? "Submitting…" : "Submit answer"}
             </button>

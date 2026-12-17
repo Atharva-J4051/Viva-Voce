@@ -18,7 +18,10 @@ export default function ReportView({ report, repoName, onRestart }:
           <h1>Viva report for {repoName}</h1>
           {report.overall_summary && <p>{report.overall_summary}</p>}
         </div>
-        <button className="secondary" onClick={onRestart}>Try another repository</button>
+        <div className="report-actions">
+          <button type="button" className="secondary" onClick={() => window.print()}>Print / Save PDF</button>
+          <button className="secondary" onClick={onRestart}>Try another repository</button>
+        </div>
       </div>
 
       <ul className="rubric" aria-label="Rubric scores">

@@ -81,6 +81,28 @@ export default function Home({ url, onUrl, onAnalyze, busy, error, errorDetail, 
           {shown && <ErrorNotice kind={shown} detail={invalid ? undefined : errorDetail} id="repo-error" />}
         </form>
         <p className="fine">Your code is read, never run. Python repositories are supported in this MVP.</p>
+        <div className="samples" aria-label="Sample repositories">
+          <span>Try an example:</span>
+          {[
+            ["pallets/itsdangerous", "https://github.com/pallets/itsdangerous"],
+            ["pallets/click", "https://github.com/pallets/click"],
+            ["psf/requests", "https://github.com/psf/requests"],
+          ].map(([label, sampleUrl]) => (
+            <button
+              key={label}
+              type="button"
+              className="sample-chip"
+              disabled={busy}
+              onClick={() => {
+                onUrl(sampleUrl);
+                setInvalid(false);
+                onClearError();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </section>
 
       {mode === "lite" && <figure className="demo" aria-label="Example of a viva question about a highlighted line of code">

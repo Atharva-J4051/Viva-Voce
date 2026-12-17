@@ -405,4 +405,34 @@ describe("backend /api/v1 HTTP integration", () => {
       vi.resetModules();
     }
   });
+
+  it("populates the repository input when clicking a sample chip and offers Print / Save PDF on report", async () => {
+    const user = userEvent.setup();
+    const { api } = await import("@/lib/api");
+    render(<App api={api} mock={false} />);
+
+    await user.click(screen.getByRole("button", { name: "pallets/itsdangerous" }));
+    expect(screen.getByLabelText("Public GitHub repository link")).toHaveValue(
+      "https://github.com/pallets/itsdangerous",
+    );
+
+    const printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
+    try {
+      await user.click(screen.getByRole("button", { name: "Analyze repository" }));
+      await user.click(await screen.findByRole("button", { name: "Start viva" }));
+      for (let i = 0; i < 6; i += 1) {
+        if (screen.queryByRole("button", { name: "Print / Save PDF" })) break;
+        const box = screen.queryByLabelText("Your answer");
+        if (!box) break;
+        await user.type(box, "Explains the function logic.");
+        await user.click(screen.getByRole("button", { name: "Submit answer" }));
+        await screen.findByText(/Viva report for|Question \d+ of|Follow-up/);
+      }
+      const printBtn = await screen.findByRole("button", { name: "Print / Save PDF" });
+      await user.click(printBtn);
+      expect(printSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      printSpy.mockRestore();
+    }
+  });
 });

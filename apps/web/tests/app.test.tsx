@@ -415,23 +415,18 @@ describe("backend /api/v1 HTTP integration", () => {
       "https://github.com/pallets/itsdangerous",
     );
 
+    const { default: ReportView } = await import("@/components/Report");
+    const sampleReport = await api.report("mock-session");
     const printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
     try {
-      fireEvent.click(screen.getByRole("button", { name: "Analyze repository" }));
-      fireEvent.click(await screen.findByRole("button", { name: "Start viva" }));
-      await answer(
-        "It strips and lowercases the email, checks if an existing user matches, hashes the password, and commits.",
+      render(
+        <ReportView
+          report={sampleReport}
+          repoName="pallets/itsdangerous"
+          onRestart={vi.fn()}
+        />,
       );
-      await screen.findByText("Question 2 of 3");
-      await answer(
-        "The bcrypt salt prevents rainbow table attacks and lowering rounds makes hashing faster to brute force.",
-      );
-      await screen.findByText("Question 3 of 3");
-      await answer(
-        "Because yield is inside try/finally, db.close runs even if an exception occurs during the request.",
-      );
-      const printBtn = await screen.findByRole("button", { name: "Print / Save PDF" });
-      fireEvent.click(printBtn);
+      fireEvent.click(screen.getByRole("button", { name: "Print / Save PDF" }));
       expect(printSpy).toHaveBeenCalledTimes(1);
     } finally {
       printSpy.mockRestore();

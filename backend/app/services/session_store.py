@@ -25,8 +25,19 @@ _BLOB_TIMEOUT_SECONDS = 10.0
 
 def _session_progress_key(session: VivaSession) -> tuple[int, int, int, int]:
     """Monotonic comparison key so stale reads never roll back session progression."""
-    turn_steps = sum(1 + (1 if turn.followup_answer else 0) for turn in session.transcript)
-    followup_pending = 1 if session.pending_followup is not None else 0
+    turn_steps = sum(
+        (1 if turn.main_answer is not None else 0)
+        + (1 if turn.followup_answer is not None else 0)
+        for turn in session.turns
+    )
+    followup_pending = (
+        1
+        if any(
+            turn.followup is not None and turn.followup_answer is None
+            for turn in session.turns
+        )
+        else 0
+    )
     terminal = 1 if session.status.value in {"ready_for_report", "completed"} else 0
     return (terminal, turn_steps, session.current_question_index, followup_pending)
 

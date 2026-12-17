@@ -252,11 +252,62 @@ def test_file_backed_session_store_persists_across_instances(tmp_path: Path) -> 
     assert fetched.json()["active_question"]["question_id"] == "q_1"
 
 
-def test_file_backed_session_store_uses_uncached_private_blob_url(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_file_backed_session_store_uses_uncached_private_blob_url(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setenv("BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_WMkJs0gXy3Agm6Un_dummysecret")
     monkeypatch.delenv("BLOB_STORE_ID", raising=False)
     store = FileBackedSessionStore()
     assert store._use_blob is True
     url = store._blob_uncached_target("vivavoce_sessions/sess-1.json")
     assert url == "https://wmkjs0gxy3agm6un.private.blob.vercel-storage.com/vivavoce_sessions/sess-1.json?cache=0"
+
+    # Also verify _load_from_blob + _session_progress_key when session is already cached
+    engine = VivaSessionEngine(store=FileBackedSessionStore(base_dir=tmp_path))
+    app = create_app(
+        repo_ingestor=lambda u: _sample_ingested_repo(u, num_python_files=3),
+        session_engine=engine,
+    )
+    client = TestClient(app)
+    created = client.post(
+        "/api/v1/sessions",
+        json={"github_url": "https://github.com/example-team/sample-app"},
+    ).json()
+    session_id = created["session_id"]
+    session_obj = engine.get_session(session_id)
+
+    blob_store = FileBackedSessionStore(use_blob=True)
+    blob_store._sessions[session_id] = session_obj
+    from app.services.session_store import _StoredSessionBundle, _session_progress_key
+
+    assert _session_progress_key(session_obj) == (0, 0, 0, 0)
+    payload = _StoredSessionBundle(session=session_obj).model_dump_json()
+
+    class _FakeResp:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            import json
+            return json.loads(payload)
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            pass
+
+        def get(self, *args, **kwargs):
+            return _FakeResp()
+
+    monkeypatch.setattr("app.services.session_store.httpx.Client", _FakeClient)
+    loaded = blob_store._load_from_blob(session_id)
+    assert loaded is not None
+    assert loaded.session.session_id == session_id
 

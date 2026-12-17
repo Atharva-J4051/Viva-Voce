@@ -52,6 +52,31 @@ class FileBackedSessionStore:
             return None
         return f"vivavoce_sessions/{session_id}.json"
 
+    def _blob_uncached_target(self, pathname: str) -> str:
+        """Build a `?cache=0` delivery URL for immediate read-after-write consistency."""
+        try:
+            from vercel.blob._internal.credentials import store_from_read_write_token
+            from vercel.blob._internal.validation import (
+                construct_delivery_url,
+                normalize_store_id,
+            )
+
+            raw_store = os.environ.get("BLOB_STORE_ID", "").strip()
+            store_id: str | None = normalize_store_id(raw_store) if raw_store else None
+            if store_id is None:
+                token = (
+                    os.environ.get("BLOB_READ_WRITE_TOKEN")
+                    or os.environ.get("VERCEL_BLOB_READ_WRITE_TOKEN")
+                    or ""
+                ).strip()
+                if token.startswith("vercel_blob_rw_"):
+                    store_id = store_from_read_write_token(token)
+            if store_id:
+                return f"{construct_delivery_url(store_id, pathname, 'private')}?cache=0"
+        except Exception:
+            pass
+        return pathname
+
     def _save_to_blob(self, session_id: str, payload: str) -> None:
         if not self._use_blob:
             return
@@ -82,7 +107,8 @@ class FileBackedSessionStore:
         try:
             from vercel.blob import sync as vercel_blob
 
-            res = vercel_blob.get_blob(pathname, access="private")
+            target = self._blob_uncached_target(pathname)
+            res = vercel_blob.get_blob(target, access="private")
             raw = json.loads(res.body.decode("utf-8"))
             bundle = _StoredSessionBundle.model_validate(raw)
         except Exception as exc:

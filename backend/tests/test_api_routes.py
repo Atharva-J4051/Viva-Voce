@@ -251,3 +251,12 @@ def test_file_backed_session_store_persists_across_instances(tmp_path: Path) -> 
     assert fetched.json()["session_id"] == session_id
     assert fetched.json()["active_question"]["question_id"] == "q_1"
 
+
+def test_file_backed_session_store_uses_uncached_private_blob_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_WMkJs0gXy3Agm6Un_dummysecret")
+    monkeypatch.delenv("BLOB_STORE_ID", raising=False)
+    store = FileBackedSessionStore()
+    assert store._use_blob is True
+    url = store._blob_uncached_target("vivavoce_sessions/sess-1.json")
+    assert url == "https://wmkjs0gxy3agm6un.private.blob.vercel-storage.com/vivavoce_sessions/sess-1.json?cache=0"
+

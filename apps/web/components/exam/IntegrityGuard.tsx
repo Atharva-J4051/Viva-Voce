@@ -9,6 +9,7 @@ interface IntegrityGuardProps {
   exam: StudentExamView;
   tabId: string;
   liveCaption?: string;
+  splitActive?: boolean;
   micPromptActiveRef: React.MutableRefObject<boolean>;
   onExamUpdate: (view: StudentExamView) => void;
   onTabConflict: (message: string) => void;
@@ -76,6 +77,7 @@ export function IntegrityGuard({
   exam,
   tabId,
   liveCaption,
+  splitActive = false,
   micPromptActiveRef,
   onExamUpdate,
   onTabConflict,
@@ -161,12 +163,14 @@ export function IntegrityGuard({
       }
     };
     const onBlur = () => {
+      if (splitActive || document.activeElement?.tagName === "IFRAME") return;
       recordLeaveStart(
         "The exam window lost focus. Return to continue.",
         "blur",
       );
     };
     const onFullscreen = () => {
+      if (splitActive) return;
       if (!document.fullscreenElement) {
         recordLeaveStart(
           "Full screen was exited during the exam. Re-enter full screen to continue.",
@@ -183,7 +187,7 @@ export function IntegrityGuard({
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("fullscreenchange", onFullscreen);
     };
-  }, [exam.exam_id, isActiveExam, micPromptActiveRef, onExamUpdate, tabId]);
+  }, [exam.exam_id, isActiveExam, micPromptActiveRef, onExamUpdate, splitActive, tabId]);
 
   // Global copy/paste block on exam container
   useEffect(() => {

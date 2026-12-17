@@ -24,10 +24,12 @@ function formatClock(seconds: number): string {
 interface ExamRoomProps {
   examId?: string;
   autoDemo?: boolean;
+  initialSplit?: boolean;
 }
 
-export function ExamRoom({ examId: initialId, autoDemo }: ExamRoomProps) {
+export function ExamRoom({ examId: initialId, autoDemo, initialSplit = false }: ExamRoomProps) {
   const [exam, setExam] = useState<StudentExamView | null>(null);
+  const [splitView, setSplitView] = useState(initialSplit);
   const [report, setReport] = useState<ExamFinalReportType | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -332,11 +334,34 @@ export function ExamRoom({ examId: initialId, autoDemo }: ExamRoomProps) {
             >
               {entering ? "Entering room..." : "Enter exam room"}
             </button>
+            <button
+              type="button"
+              className="exam-secondary-btn"
+              onClick={() => setSplitView((v) => !v)}
+            >
+              {splitView ? "Hide Side-by-Side Judge" : "Side-by-Side Judge"}
+            </button>
+            <a
+              href={`/judge?id=${encodeURIComponent(exam.exam_id)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="exam-ghost-btn"
+            >
+              Open Judge Console ↗
+            </a>
             <Link href="/" className="exam-ghost-btn">
               Cancel
             </Link>
           </div>
         </div>
+        {splitView ? (
+          <aside className="exam-split-judge-standalone" aria-label="Side-by-side Judge Console">
+            <iframe
+              title="Live Judge Console"
+              src={`/judge?id=${encodeURIComponent(exam.exam_id)}`}
+            />
+          </aside>
+        ) : null}
       </main>
     );
   }
@@ -413,36 +438,64 @@ export function ExamRoom({ examId: initialId, autoDemo }: ExamRoomProps) {
             Total · {formatClock(exam.total_remaining_seconds)}
           </span>
           <span className="exam-leaves-pill">Leaves: {exam.leave_count}</span>
+          <button
+            type="button"
+            className="exam-topbar-btn"
+            onClick={() => setSplitView((v) => !v)}
+          >
+            {splitView ? "Single View" : "Side-by-Side Judge"}
+          </button>
+          <a
+            href={`/judge?id=${encodeURIComponent(exam.exam_id)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="exam-topbar-btn"
+          >
+            Judge Console ↗
+          </a>
         </div>
       </header>
 
-      <IntegrityGuard
-        exam={exam}
-        tabId={tabId}
-        liveCaption={liveCaption}
-        micPromptActiveRef={micPromptActiveRef}
-        onExamUpdate={setExam}
-        onTabConflict={setTabConflict}
-      >
-        <div className="exam-stage-body">
-          {exam.state === "round2" ? (
-            <Round2TeacherStage
-              exam={exam}
-              tabId={tabId}
-              micPromptActiveRef={micPromptActiveRef}
-              onLiveCaption={setLiveCaption}
-              onExamUpdate={setExam}
-            />
-          ) : (
-            <Round1Stage
-              exam={exam}
-              tabId={tabId}
-              micPromptActiveRef={micPromptActiveRef}
-              onExamUpdate={setExam}
-            />
-          )}
+      <div className={splitView ? "exam-split-layout" : undefined}>
+        <div className={splitView ? "exam-split-left" : undefined}>
+          <IntegrityGuard
+            exam={exam}
+            tabId={tabId}
+            liveCaption={liveCaption}
+            splitActive={splitView}
+            micPromptActiveRef={micPromptActiveRef}
+            onExamUpdate={setExam}
+            onTabConflict={setTabConflict}
+          >
+            <div className="exam-stage-body">
+              {exam.state === "round2" ? (
+                <Round2TeacherStage
+                  exam={exam}
+                  tabId={tabId}
+                  micPromptActiveRef={micPromptActiveRef}
+                  onLiveCaption={setLiveCaption}
+                  onExamUpdate={setExam}
+                />
+              ) : (
+                <Round1Stage
+                  exam={exam}
+                  tabId={tabId}
+                  micPromptActiveRef={micPromptActiveRef}
+                  onExamUpdate={setExam}
+                />
+              )}
+            </div>
+          </IntegrityGuard>
         </div>
-      </IntegrityGuard>
+        {splitView ? (
+          <aside className="exam-split-judge" aria-label="Side-by-side Judge Console">
+            <iframe
+              title="Live Judge Console"
+              src={`/judge?id=${encodeURIComponent(exam.exam_id)}`}
+            />
+          </aside>
+        ) : null}
+      </div>
     </main>
   );
 }

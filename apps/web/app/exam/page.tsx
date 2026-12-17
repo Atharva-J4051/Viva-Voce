@@ -1,6 +1,7 @@
 import "../exam.css";
 import { Suspense } from "react";
 import { ExamRoom } from "../../components/exam/ExamRoom";
+import { ExamStartScreen } from "../../components/exam/ExamStartScreen";
 
 async function ExamRouteInner({
   searchParams,
@@ -8,6 +9,9 @@ async function ExamRouteInner({
   searchParams: Promise<{ id?: string; demo?: string }>;
 }) {
   const params = await searchParams;
+  if (!params.id && params.demo !== "1") {
+    return <ExamStartScreen />;
+  }
   return <ExamRoom examId={params.id} autoDemo={params.demo === "1"} />;
 }
 

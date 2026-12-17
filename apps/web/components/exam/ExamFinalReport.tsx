@@ -1,6 +1,10 @@
 "use client";
 
-import type { ExamFinalReport as ExamFinalReportType } from "../../lib/examTypes";
+import {
+  normalizeClaim,
+  normalizeScore,
+  type ExamFinalReport as ExamFinalReportType,
+} from "../../lib/examTypes";
 
 interface ExamFinalReportProps {
   report: ExamFinalReportType;
@@ -76,7 +80,9 @@ export function ExamFinalReport({ report }: ExamFinalReportProps) {
           <p className="exam-muted">No questions answered in this session.</p>
         ) : (
           <div className="exam-report-questions">
-            {report.questions.map((item, idx) => (
+            {report.questions.map((item, idx) => {
+              const ns = item.score ? normalizeScore(item.score) : null;
+              return (
               <article key={item.answer_id} className="report-q-block">
                 <div className="report-q-head">
                   <div>
@@ -86,15 +92,15 @@ export function ExamFinalReport({ report }: ExamFinalReportProps) {
                       Q{idx + 1}. {item.question_text}
                     </h3>
                   </div>
-                  {item.score ? (
+                  {ns ? (
                     <div className="report-score-badge-wrap">
                       <span
-                        className={`traffic-pill ${LIGHT_BADGE[item.score.traffic_light] || "light-grey"}`}
+                        className={`traffic-pill ${LIGHT_BADGE[ns.light] || "light-grey"}`}
                       >
-                        {item.score.traffic_light.toUpperCase()}
+                        {ns.light.toUpperCase()}
                       </span>
                       <span className="score-total-num">
-                        {item.score.effective_total.toFixed(1)} / 10
+                        {ns.effectiveTotal.toFixed(1)} / 10
                       </span>
                     </div>
                   ) : null}
@@ -126,7 +132,9 @@ export function ExamFinalReport({ report }: ExamFinalReportProps) {
                       </tr>
                     </thead>
                     <tbody>
-                      {item.claims.map((cl, cIdx) => (
+                      {item.claims.map((rawCl, cIdx) => {
+                        const cl = normalizeClaim(rawCl);
+                        return (
                         <tr key={cIdx}>
                           <td>{cl.text}</td>
                           <td>
@@ -138,39 +146,41 @@ export function ExamFinalReport({ report }: ExamFinalReportProps) {
                           </td>
                           <td>{cl.reason}</td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 ) : null}
 
-                {item.score ? (
+                {ns ? (
                   <div className="score-parts-row">
                     <span>
                       Correctness (Verified AST):{" "}
-                      <strong>{item.score.correctness.toFixed(1)}/4</strong>
+                      <strong>{ns.correctness.toFixed(1)}/4</strong>
                     </span>
                     <span>
                       Completeness (AI):{" "}
-                      <strong>{item.score.completeness.toFixed(1)}/2</strong>
+                      <strong>{ns.completeness.toFixed(1)}/2</strong>
                     </span>
                     <span>
                       Consistency:{" "}
-                      <strong>{item.score.consistency.toFixed(1)}/2</strong>
+                      <strong>{ns.consistency.toFixed(1)}/2</strong>
                     </span>
                     <span>
-                      Depth (AI): <strong>{item.score.depth.toFixed(1)}/2</strong>
+                      Depth (AI): <strong>{ns.depth.toFixed(1)}/2</strong>
                     </span>
-                    {item.score.judge_total !== null ? (
+                    {ns.judgeTotal !== null ? (
                       <span className="judge-override-note">
-                        AI: {item.score.ai_total.toFixed(1)} → Judge Override:{" "}
-                        <strong>{item.score.judge_total.toFixed(1)}</strong> (
-                        {item.score.judge_reason})
+                        AI: {(ns.aiTotal ?? 0).toFixed(1)} → Judge Override:{" "}
+                        <strong>{ns.judgeTotal.toFixed(1)}</strong> (
+                        {ns.judgeReason})
                       </span>
                     ) : null}
                   </div>
                 ) : null}
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

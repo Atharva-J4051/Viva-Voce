@@ -108,27 +108,81 @@ export interface KeyPointRecord {
 }
 
 export interface EvaluatedClaimView {
-  text: string;
+  claim_id?: string;
+  text?: string;
+  quote?: string;
   predicate: string;
   verdict: "supported" | "contradicted" | "unverifiable";
   matched_fact_id?: string | null;
-  reason: string;
+  fact_ids?: string[];
+  lines?: number[];
+  reason?: string;
+  explanation?: string;
 }
 
-export interface AnswerScoreView {
+export interface ScorePartsView {
   correctness: number;
   completeness: number;
   consistency: number;
   depth: number;
-  hint_penalty: number;
-  ai_total: number;
-  traffic_light: TrafficLight;
-  needs_human_review: boolean;
-  review_reason: string;
+}
+
+export interface AnswerScoreView {
+  correctness?: number;
+  completeness?: number;
+  consistency?: number;
+  depth?: number;
+  parts?: ScorePartsView;
+  hint_penalty?: number;
+  hint_deduction?: number;
+  ai_total: number | null;
+  traffic_light?: TrafficLight;
+  light?: TrafficLight;
+  needs_human_review?: boolean;
+  review_reason?: string;
+  needs_review_reason?: string | null;
   judge_total: number | null;
   judge_reason: string | null;
-  effective_total: number;
-  rubric_note: string;
+  effective_total?: number;
+  rubric_note?: string;
+}
+
+export function normalizeClaim(claim: EvaluatedClaimView) {
+  return {
+    text: claim.quote || claim.text || "",
+    verdict: claim.verdict,
+    reason: claim.explanation || claim.reason || "",
+    lines: claim.lines || [],
+  };
+}
+
+export function normalizeScore(score: AnswerScoreView) {
+  const light: TrafficLight = score.light ?? score.traffic_light ?? "grey";
+  const correctness = score.parts?.correctness ?? score.correctness ?? 0;
+  const completeness = score.parts?.completeness ?? score.completeness ?? 0;
+  const consistency = score.parts?.consistency ?? score.consistency ?? 0;
+  const depth = score.parts?.depth ?? score.depth ?? 0;
+  const aiTotal = score.ai_total;
+  const effectiveTotal =
+    score.effective_total ?? score.judge_total ?? aiTotal ?? 0;
+  const needsReview =
+    score.needs_human_review ??
+    (light === "grey" || Boolean(score.needs_review_reason));
+  const reviewReason =
+    score.needs_review_reason ?? score.review_reason ?? "";
+  return {
+    light,
+    correctness,
+    completeness,
+    consistency,
+    depth,
+    aiTotal,
+    effectiveTotal,
+    needsReview,
+    reviewReason,
+    judgeTotal: score.judge_total,
+    judgeReason: score.judge_reason,
+  };
 }
 
 export interface JudgeQuestionGuide {

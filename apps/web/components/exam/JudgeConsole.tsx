@@ -12,11 +12,13 @@ import {
   judgeUnpauseExam,
   listJudgeExams,
 } from "../../lib/examApi";
-import type {
-  ExamFinalReport as ExamFinalReportType,
-  JudgeAnswerRecord,
-  JudgeExamSummary,
-  JudgeExamView,
+import {
+  normalizeClaim,
+  normalizeScore,
+  type ExamFinalReport as ExamFinalReportType,
+  type JudgeAnswerRecord,
+  type JudgeExamSummary,
+  type JudgeExamView,
 } from "../../lib/examTypes";
 import { ExamFinalReport } from "./ExamFinalReport";
 
@@ -416,7 +418,9 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
                 view.answers
                   .slice()
                   .reverse()
-                  .map((ans) => (
+                  .map((ans) => {
+                    const ns = ans.score ? normalizeScore(ans.score) : null;
+                    return (
                     <article key={ans.answer_id} className="judge-answer-block">
                       <div className="judge-answer-head">
                         <div>
@@ -424,14 +428,14 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
                           <span className="exam-symbol-pill">{ans.function_name}</span>
                           <span className="exam-mode-tag">{ans.mode}</span>
                         </div>
-                        {ans.score ? (
+                        {ns ? (
                           <div className="judge-score-summary">
                             <span
-                              className={`traffic-pill light-${ans.score.traffic_light}`}
+                              className={`traffic-pill light-${ns.light}`}
                             >
-                              {ans.score.traffic_light.toUpperCase()}
+                              {ns.light.toUpperCase()}
                             </span>
-                            <strong>{ans.score.effective_total.toFixed(1)} / 10</strong>
+                            <strong>{ns.effectiveTotal.toFixed(1)} / 10</strong>
                           </div>
                         ) : (
                           <span className="exam-muted">Evaluating...</span>
@@ -442,11 +446,11 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
                         {ans.final_text || ans.raw_text}
                       </p>
 
-                      {ans.score ? (
+                      {ns ? (
                         <>
-                          {ans.score.needs_human_review ? (
+                          {ns.needsReview ? (
                             <p className="judge-review-flag">
-                              Needs human review: {ans.score.review_reason}
+                              Needs human review: {ns.reviewReason}
                             </p>
                           ) : null}
 
@@ -454,13 +458,13 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
                             <div className="score-bar-item">
                               <div className="score-bar-label">
                                 <span>Correctness (Verified AST)</span>
-                                <strong>{ans.score.correctness.toFixed(1)}/4</strong>
+                                <strong>{ns.correctness.toFixed(1)}/4</strong>
                               </div>
                               <div className="score-bar-track">
                                 <div
                                   className="score-bar-fill bar-supported"
                                   style={{
-                                    width: `${(ans.score.correctness / 4) * 100}%`,
+                                    width: `${(ns.correctness / 4) * 100}%`,
                                   }}
                                 />
                               </div>
@@ -468,13 +472,13 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
                             <div className="score-bar-item">
                               <div className="score-bar-label">
                                 <span>Completeness (AI judgement)</span>
-                                <strong>{ans.score.completeness.toFixed(1)}/2</strong>
+                                <strong>{ns.completeness.toFixed(1)}/2</strong>
                               </div>
                               <div className="score-bar-track">
                                 <div
                                   className="score-bar-fill bar-action"
                                   style={{
-                                    width: `${(ans.score.completeness / 2) * 100}%`,
+                                    width: `${(ns.completeness / 2) * 100}%`,
                                   }}
                                 />
                               </div>
@@ -482,13 +486,13 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
                             <div className="score-bar-item">
                               <div className="score-bar-label">
                                 <span>Consistency</span>
-                                <strong>{ans.score.consistency.toFixed(1)}/2</strong>
+                                <strong>{ns.consistency.toFixed(1)}/2</strong>
                               </div>
                               <div className="score-bar-track">
                                 <div
                                   className="score-bar-fill bar-action"
                                   style={{
-                                    width: `${(ans.score.consistency / 2) * 100}%`,
+                                    width: `${(ns.consistency / 2) * 100}%`,
                                   }}
                                 />
                               </div>
@@ -496,13 +500,13 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
                             <div className="score-bar-item">
                               <div className="score-bar-label">
                                 <span>Depth (AI judgement)</span>
-                                <strong>{ans.score.depth.toFixed(1)}/2</strong>
+                                <strong>{ns.depth.toFixed(1)}/2</strong>
                               </div>
                               <div className="score-bar-track">
                                 <div
                                   className="score-bar-fill bar-action"
                                   style={{
-                                    width: `${(ans.score.depth / 2) * 100}%`,
+                                    width: `${(ns.depth / 2) * 100}%`,
                                   }}
                                 />
                               </div>
@@ -513,7 +517,9 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
 
                       {ans.claims.length > 0 ? (
                         <ul className="judge-claim-list">
-                          {ans.claims.map((cl, i) => (
+                          {ans.claims.map((rawCl, i) => {
+                            const cl = normalizeClaim(rawCl);
+                            return (
                             <li key={i} className={`claim-row verdict-${cl.verdict}`}>
                               <span>
                                 <strong>{cl.verdict}:</strong> {cl.text}{" "}
@@ -527,7 +533,8 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
                                 Show me the line
                               </button>
                             </li>
-                          ))}
+                            );
+                          })}
                         </ul>
                       ) : null}
 
@@ -571,7 +578,7 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
                           step={0.5}
                           className="judge-num-input"
                           placeholder={
-                            ans.score ? String(ans.score.effective_total) : "Score"
+                            ns ? String(ns.effectiveTotal) : "Score"
                           }
                           value={overrideScore[ans.answer_id] || ""}
                           onChange={(e) =>
@@ -623,7 +630,8 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
                         </button>
                       </div>
                     </article>
-                  ))
+                    );
+                  })
               )}
             </div>
 

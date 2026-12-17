@@ -201,7 +201,7 @@ export function ExamRoom({ examId: initialId, autoDemo }: ExamRoomProps) {
     );
   }
 
-  if (errorMsg || !exam) {
+  if (!exam) {
     return (
       <main className="exam-loading-screen">
         <div className="exam-center-card">

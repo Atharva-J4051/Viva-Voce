@@ -80,4 +80,14 @@ class SQLiteExamStore:
             "SELECT payload FROM exams ORDER BY updated_at DESC LIMIT ?",
             (limit,),
         )
-        return [ExamSessionRecord.model_validate(json.loads(row[0])) for row in cur.fetchall()]
+        by_id: dict[str, ExamSessionRecord] = {}
+        for row in cur.fetchall():
+            rec = ExamSessionRecord.model_validate(json.loads(row[0]))
+            by_id[rec.id] = rec
+        for item_id in self._blob.list_keys(limit=limit):
+            rec = self.get(item_id)
+            if rec is not None:
+                prev = by_id.get(rec.id)
+                if prev is None or rec.updated_at >= prev.updated_at:
+                    by_id[rec.id] = rec
+        return sorted(by_id.values(), key=lambda r: r.updated_at, reverse=True)[:limit]

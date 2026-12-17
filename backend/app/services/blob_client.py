@@ -119,3 +119,40 @@ class VercelBlobJsonClient:
         except Exception as exc:
             logger.warning("Vercel Blob read failed (%s)", type(exc).__name__)
             return None
+
+    def list_keys(self, limit: int = 25) -> list[str]:
+        if not self.enabled:
+            return []
+        token = self.token()
+        if not token:
+            return []
+        api_base = (
+            os.environ.get("VERCEL_BLOB_API_URL")
+            or os.environ.get("NEXT_PUBLIC_VERCEL_BLOB_API_URL")
+            or _BLOB_API_BASE
+        ).rstrip("/")
+        prefix = f"{self._prefix}/"
+        try:
+            with httpx.Client(timeout=_BLOB_TIMEOUT_SECONDS) as client:
+                response = client.get(
+                    api_base,
+                    params={"prefix": prefix, "limit": str(max(1, limit))},
+                    headers={
+                        "authorization": f"Bearer {token}",
+                        "x-api-version": _BLOB_API_VERSION,
+                    },
+                )
+                response.raise_for_status()
+                blobs = response.json().get("blobs") or []
+                blobs.sort(key=lambda b: str(b.get("uploadedAt") or ""), reverse=True)
+                keys: list[str] = []
+                for blob in blobs[:limit]:
+                    pathname = str(blob.get("pathname") or "")
+                    if pathname.startswith(prefix) and pathname.endswith(".json"):
+                        item_id = pathname[len(prefix):-5]
+                        if _SAFE_KEY_RE.match(item_id):
+                            keys.append(item_id)
+                return keys
+        except Exception as exc:
+            logger.warning("Vercel Blob list failed (%s)", type(exc).__name__)
+            return []

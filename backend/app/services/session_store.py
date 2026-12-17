@@ -8,7 +8,9 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from urllib.parse import quote
 
+import httpx
 from pydantic import BaseModel
 
 from app.services.viva.models import RepoAnalysisOutput, VivaSession
@@ -16,6 +18,9 @@ from app.services.viva.models import RepoAnalysisOutput, VivaSession
 logger = logging.getLogger(__name__)
 
 _SAFE_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_BLOB_API_VERSION = "12"
+_BLOB_API_BASE = "https://vercel.com/api/blob"
+_BLOB_TIMEOUT_SECONDS = 10.0
 
 
 def _session_progress_key(session: VivaSession) -> tuple[int, int, int, int]:
@@ -60,49 +65,62 @@ class FileBackedSessionStore:
             return None
         return f"vivavoce_sessions/{session_id}.json"
 
+    def _blob_token(self) -> str:
+        return (
+            os.environ.get("BLOB_READ_WRITE_TOKEN")
+            or os.environ.get("VERCEL_BLOB_READ_WRITE_TOKEN")
+            or ""
+        ).strip()
+
+    def _blob_store_id(self, token: str) -> str | None:
+        raw_store = os.environ.get("BLOB_STORE_ID", "").strip()
+        if raw_store:
+            cleaned = raw_store.removeprefix("store_").lower()
+            return cleaned or None
+        parts = token.split("_")
+        # Format: vercel_blob_rw_<STORE_ID>_<SECRET>
+        if len(parts) >= 5 and parts[0] == "vercel" and parts[1] == "blob" and parts[2] == "rw":
+            return parts[3].lower() or None
+        return None
+
     def _blob_uncached_target(self, pathname: str) -> str:
         """Build a `?cache=0` delivery URL for immediate read-after-write consistency."""
-        try:
-            from vercel.blob._internal.credentials import store_from_read_write_token
-            from vercel.blob._internal.validation import (
-                construct_delivery_url,
-                normalize_store_id,
-            )
-
-            raw_store = os.environ.get("BLOB_STORE_ID", "").strip()
-            store_id: str | None = normalize_store_id(raw_store) if raw_store else None
-            if store_id is None:
-                token = (
-                    os.environ.get("BLOB_READ_WRITE_TOKEN")
-                    or os.environ.get("VERCEL_BLOB_READ_WRITE_TOKEN")
-                    or ""
-                ).strip()
-                if token.startswith("vercel_blob_rw_"):
-                    store_id = store_from_read_write_token(token)
-            if store_id:
-                return f"{construct_delivery_url(store_id, pathname, 'private')}?cache=0"
-        except Exception:
-            pass
+        token = self._blob_token()
+        store_id = self._blob_store_id(token)
+        if store_id:
+            quoted_path = quote(pathname.lstrip("/"), safe="/")
+            return f"https://{store_id}.private.blob.vercel-storage.com/{quoted_path}?cache=0"
         return pathname
 
     def _save_to_blob(self, session_id: str, payload: str) -> None:
         if not self._use_blob:
             return
         pathname = self._blob_pathname(session_id)
-        if pathname is None:
+        token = self._blob_token()
+        if pathname is None or not token:
             return
+        api_base = (
+            os.environ.get("VERCEL_BLOB_API_URL")
+            or os.environ.get("NEXT_PUBLIC_VERCEL_BLOB_API_URL")
+            or _BLOB_API_BASE
+        ).rstrip("/")
         try:
-            from vercel.blob import sync as vercel_blob
-
-            vercel_blob.put_blob(
-                pathname,
-                payload.encode("utf-8"),
-                access="private",
-                content_type="application/json",
-                add_random_suffix=False,
-                allow_overwrite=True,
-                cache_control_max_age=0,
-            )
+            with httpx.Client(timeout=_BLOB_TIMEOUT_SECONDS) as client:
+                response = client.put(
+                    api_base,
+                    params={"pathname": pathname},
+                    content=payload.encode("utf-8"),
+                    headers={
+                        "authorization": f"Bearer {token}",
+                        "x-api-version": _BLOB_API_VERSION,
+                        "x-vercel-blob-access": "private",
+                        "x-add-random-suffix": "0",
+                        "x-allow-overwrite": "1",
+                        "x-cache-control-max-age": "0",
+                        "x-content-type": "application/json",
+                    },
+                )
+                response.raise_for_status()
         except Exception as exc:
             logger.warning("Vercel Blob write skipped (%s)", type(exc).__name__)
 
@@ -110,18 +128,27 @@ class FileBackedSessionStore:
         if not self._use_blob:
             return None
         pathname = self._blob_pathname(session_id)
-        if pathname is None:
+        token = self._blob_token()
+        if pathname is None or not token:
+            return None
+        target = self._blob_uncached_target(pathname)
+        if not target.startswith("https://"):
             return None
         try:
-            from vercel.blob import sync as vercel_blob
-
-            target = self._blob_uncached_target(pathname)
-            res = vercel_blob.get_blob(target, access="private")
-            raw = json.loads(res.body.decode("utf-8"))
-            bundle = _StoredSessionBundle.model_validate(raw)
+            with httpx.Client(timeout=_BLOB_TIMEOUT_SECONDS) as client:
+                response = client.get(
+                    target,
+                    headers={
+                        "authorization": f"Bearer {token}",
+                        "x-api-version": _BLOB_API_VERSION,
+                    },
+                )
+                if response.status_code == 404:
+                    return None
+                response.raise_for_status()
+                bundle = _StoredSessionBundle.model_validate(response.json())
         except Exception as exc:
-            if "BlobNotFoundError" not in type(exc).__name__:
-                logger.warning("Vercel Blob read failed (%s)", type(exc).__name__)
+            logger.warning("Vercel Blob read failed (%s)", type(exc).__name__)
             return None
         existing = self._sessions.get(session_id)
         if existing is not None and _session_progress_key(existing) > _session_progress_key(bundle.session):

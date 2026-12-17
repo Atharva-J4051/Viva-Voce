@@ -128,7 +128,11 @@ export default function App({ api = defaultApi, mock = IS_MOCK }: { api?: Api; m
       <header className="bar">
         <button className="brand" onClick={reset}>VivaVoce <span>AI</span></button>
         {screen.name === "home" ? (
-          <nav aria-label="Main"><a href="#how">How it works</a><a href="#repo">Start a viva</a></nav>
+          <nav aria-label="Main">
+            <a href="#how">How it works</a>
+            <a href="/exam">Proctored Exam</a>
+            <a href="/judge">Judge Console</a>
+          </nav>
         ) : (
           <button className="link" onClick={reset}>Start over</button>
         )}

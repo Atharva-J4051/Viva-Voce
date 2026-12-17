@@ -566,6 +566,12 @@ html { scroll-behavior: smooth; scroll-padding-top: 80px; }
   cursor: pointer;
 }
 
+.ready-consent-label input {
+  width: auto;
+  flex: 0 0 auto;
+  margin-top: 3px;
+}
+
 .ready-actions {
   display: flex;
   align-items: center;

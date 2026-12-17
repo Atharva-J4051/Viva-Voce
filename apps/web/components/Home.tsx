@@ -2,6 +2,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState, type FormEvent } from "react";
 import type { ErrorKind } from "@/lib/errors";
+import { createExam, createRehearsedDemoExam } from "@/lib/examApi";
 import { pickSceneMode, readSceneEnv, type SceneEnv } from "@/lib/scene-mode";
 import { isGithubRepoUrl } from "@/lib/validate";
 import ErrorNotice from "./ErrorNotice";
@@ -21,6 +22,8 @@ interface Props {
 
 export default function Home({ url, onUrl, onAnalyze, busy, error, errorDetail, onClearError }: Props) {
   const [invalid, setInvalid] = useState(false);
+  const [examBusy, setExamBusy] = useState(false);
+  const [examErr, setExamErr] = useState<string | null>(null);
   const [mode, setMode] = useState<"full" | "lite">("lite");
   const [preference, setPreference] = useState<SceneEnv["preference"]>(null);
   const [canToggle, setCanToggle] = useState(false);
@@ -58,6 +61,33 @@ export default function Home({ url, onUrl, onAnalyze, busy, error, errorDetail, 
     e.preventDefault();
     if (!isGithubRepoUrl(url)) return setInvalid(true);
     onAnalyze(url.trim());
+  }
+
+  async function startProctoredExam() {
+    if (!isGithubRepoUrl(url)) return setInvalid(true);
+    if (examBusy || busy) return;
+    setExamBusy(true);
+    setExamErr(null);
+    try {
+      const view = await createExam(url.trim(), "Student");
+      window.location.assign(`/exam?id=${encodeURIComponent(view.exam_id)}`);
+    } catch (err) {
+      setExamErr(err instanceof Error ? err.message : "Could not start proctored exam.");
+      setExamBusy(false);
+    }
+  }
+
+  async function startDemoExam() {
+    if (examBusy || busy) return;
+    setExamBusy(true);
+    setExamErr(null);
+    try {
+      const view = await createRehearsedDemoExam("Demo Candidate");
+      window.location.assign(`/exam?id=${encodeURIComponent(view.exam_id)}`);
+    } catch (err) {
+      setExamErr(err instanceof Error ? err.message : "Could not start rehearsed demo.");
+      setExamBusy(false);
+    }
   }
 
   return (
@@ -104,10 +134,26 @@ export default function Home({ url, onUrl, onAnalyze, busy, error, errorDetail, 
           ))}
         </div>
         <div className="samples" aria-label="Exam and Judge modes">
-          <span>Full exam suite:</span>
-          <a className="sample-chip" href="/exam">Proctored 2-Round Exam</a>
+          <span>Full 5-Feature Exam:</span>
+          <button
+            type="button"
+            className="sample-chip"
+            disabled={busy || examBusy}
+            onClick={startProctoredExam}
+          >
+            {examBusy ? "Starting exam..." : "Start Proctored Exam"}
+          </button>
+          <button
+            type="button"
+            className="sample-chip"
+            disabled={busy || examBusy}
+            onClick={startDemoExam}
+          >
+            Try Rehearsed Demo
+          </button>
           <a className="sample-chip" href="/judge">Judge Console</a>
         </div>
+        {examErr && <p className="fine" role="alert">{examErr}</p>}
       </section>
 
       {mode === "lite" && <figure className="demo" aria-label="Example of a viva question about a highlighted line of code">

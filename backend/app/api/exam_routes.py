@@ -37,6 +37,7 @@ class CreateDemoExamRequest(_StrictReq):
 class ConsentRequest(_StrictReq):
     consent_accepted: bool
     fullscreen_entered: bool
+    fullscreen_supported: bool = True
     mic_tested: bool = False
     tab_id: str = Field(..., min_length=1, max_length=128)
 
@@ -190,6 +191,7 @@ def submit_consent(
         exam_id,
         consent_accepted=payload.consent_accepted,
         fullscreen_entered=payload.fullscreen_entered,
+        fullscreen_supported=payload.fullscreen_supported,
         mic_tested=payload.mic_tested,
         tab_id=payload.tab_id,
     )

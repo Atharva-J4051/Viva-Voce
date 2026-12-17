@@ -365,6 +365,7 @@ class ExamService:
         *,
         consent_accepted: bool,
         fullscreen_entered: bool,
+        fullscreen_supported: bool = True,
         mic_tested: bool,
         tab_id: str,
     ) -> ExamSessionRecord:
@@ -375,7 +376,7 @@ class ExamService:
                 status_code=400,
                 message="Consent is required before starting the examination.",
             )
-        if not fullscreen_entered:
+        if not fullscreen_entered and fullscreen_supported:
             raise ExamDomainError(
                 code="FULLSCREEN_REQUIRED",
                 status_code=400,

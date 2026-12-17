@@ -123,6 +123,7 @@ export function submitConsent(
   params: {
     consent_accepted: boolean;
     fullscreen_entered: boolean;
+    fullscreen_supported?: boolean;
     mic_tested: boolean;
     tab_id: string;
   },

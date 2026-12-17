@@ -139,12 +139,12 @@ export function ExamRoom({ examId: initialId, autoDemo }: ExamRoomProps) {
     let fullscreenOk = Boolean(
       typeof document !== "undefined" && document.fullscreenElement,
     );
-    if (
-      !fullscreenOk &&
+    let fullscreenSupported = Boolean(
       typeof document !== "undefined" &&
-      document.documentElement.requestFullscreen &&
-      document.fullscreenEnabled !== false
-    ) {
+        typeof document.documentElement.requestFullscreen === "function" &&
+        document.fullscreenEnabled !== false,
+    );
+    if (!fullscreenOk && fullscreenSupported) {
       try {
         await Promise.race([
           document.documentElement.requestFullscreen(),
@@ -156,8 +156,10 @@ export function ExamRoom({ examId: initialId, autoDemo }: ExamRoomProps) {
           ),
         ]);
         fullscreenOk = Boolean(document.fullscreenElement);
+        if (!fullscreenOk) fullscreenSupported = false;
       } catch {
         fullscreenOk = Boolean(document.fullscreenElement);
+        if (!fullscreenOk) fullscreenSupported = false;
       }
     }
     try {
@@ -165,6 +167,7 @@ export function ExamRoom({ examId: initialId, autoDemo }: ExamRoomProps) {
       const updated = await submitConsent(exam.exam_id, {
         consent_accepted: true,
         fullscreen_entered: fullscreenOk,
+        fullscreen_supported: fullscreenSupported,
         mic_tested: micTested,
         tab_id: tid,
       });

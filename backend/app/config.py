@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "VivaVoce AI Backend"
-    app_version: str = "0.1.0"
+    app_version: str = "0.2.0"
 
     frontend_origin: str = Field(default="http://localhost:3000")
     max_repo_files: int = Field(default=500, ge=1, le=5000)
@@ -31,6 +31,17 @@ class Settings(BaseSettings):
     llm_api_key: str = Field(default="", repr=False)
     gemini_api_key: str = Field(default="", repr=False)
     llm_timeout_seconds: float = Field(default=30.0, ge=1.0, le=120.0)
+
+    groq_api_key: str = Field(default="", repr=False)
+    groq_whisper_model: str = Field(default="whisper-large-v3-turbo")
+    groq_timeout_seconds: float = Field(default=30.0, ge=5.0, le=120.0)
+
+    judge_pin: str = Field(default="2026", repr=False)
+    exam_db_path: str = Field(default="")
+    session_retention_audio: bool = Field(default=False)
+    round1_pass_mark: float = Field(default=6.0, ge=0.0, le=10.0)
+    total_time_seconds: int = Field(default=720, ge=120, le=3600)
+    round_time_seconds: int = Field(default=360, ge=60, le=1800)
 
     @property
     def resolved_llm_provider(self) -> str:
@@ -60,6 +71,11 @@ class Settings(BaseSettings):
             self.resolved_llm_provider in {"gemini", "google", "google-genai"}
             and bool(self.resolved_llm_api_key)
         )
+
+    @property
+    def resolved_groq_api_key(self) -> str:
+        """Return configured Groq API key without exposing secrets."""
+        return self.groq_api_key.strip()
 
     @property
     def cors_origins(self) -> list[str]:

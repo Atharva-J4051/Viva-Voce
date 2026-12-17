@@ -12,11 +12,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.exam_routes import router as exam_router
 from app.api.routes import ApiDomainError, router
 from app.config import Settings, get_settings
 from app.schemas.api import ErrorDetail, ErrorResponse
 from app.services.analyzer.python_ast_analyzer import PythonASTRepoAnalyzer
 from app.services.analyzer_interface import RepoAnalyzer
+from app.services.exam.exam_engine import ExamDomainError, ExamService
+from app.services.exam.llm_adapter import build_exam_evaluation_llm
+from app.services.exam.store import SQLiteExamStore
+from app.services.exam.transcription import GroqWhisperTranscriber
 from app.services.ingestion.errors import IngestionError
 from app.services.ingestion.repo_ingestor import (
     IngestedRepository,
@@ -54,6 +59,7 @@ def create_app(
     repo_ingestor: Callable[[str], IngestedRepository] | None = None,
     repo_analyzer: RepoAnalyzer | None = None,
     session_engine: VivaSessionEngine | None = None,
+    exam_service: ExamService | None = None,
 ) -> FastAPI:
     """Create and configure the VivaVoce AI FastAPI application."""
     active_settings = settings or get_settings()
@@ -70,7 +76,7 @@ def create_app(
         allow_origins=active_settings.cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization"],
+        allow_headers=["Content-Type", "Authorization", "X-Judge-Pin"],
     )
 
     limits = IngestionLimits(
@@ -87,6 +93,7 @@ def create_app(
     application.state.repo_analyzer = (
         repo_analyzer if repo_analyzer is not None else PythonASTRepoAnalyzer()
     )
+    gemini_adapter = None
     if session_engine is not None:
         application.state.session_engine = session_engine
     else:
@@ -101,6 +108,33 @@ def create_app(
             question_llm=gemini_adapter,
             evaluator_llm=gemini_adapter,
             report_builder=VivaReportBuilder(llm_client=gemini_adapter),
+        )
+
+    if exam_service is not None:
+        application.state.exam_service = exam_service
+    else:
+        exam_store = SQLiteExamStore(active_settings.exam_db_path or None)
+        exam_llm = build_exam_evaluation_llm(
+            active_settings,
+            client=getattr(gemini_adapter, "_client", None),
+        )
+        transcriber = (
+            GroqWhisperTranscriber(
+                api_key=active_settings.resolved_groq_api_key,
+                model=active_settings.groq_whisper_model,
+                timeout_seconds=active_settings.groq_timeout_seconds,
+            )
+            if active_settings.resolved_groq_api_key
+            else None
+        )
+        application.state.exam_service = ExamService(
+            store=exam_store,
+            eval_llm=exam_llm,
+            transcriber=transcriber,
+            retention_audio=active_settings.session_retention_audio,
+            default_pass_mark=active_settings.round1_pass_mark,
+            default_total_seconds=active_settings.total_time_seconds,
+            default_round_seconds=active_settings.round_time_seconds,
         )
 
     @application.exception_handler(IngestionError)
@@ -128,6 +162,17 @@ def create_app(
     @application.exception_handler(ApiDomainError)
     async def handle_api_domain_error(
         _request: Request, exc: ApiDomainError
+    ) -> JSONResponse:
+        return _error_json_response(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            details=exc.details,
+        )
+
+    @application.exception_handler(ExamDomainError)
+    async def handle_exam_domain_error(
+        _request: Request, exc: ExamDomainError
     ) -> JSONResponse:
         return _error_json_response(
             status_code=exc.status_code,
@@ -169,6 +214,7 @@ def create_app(
         )
 
     application.include_router(router)
+    application.include_router(exam_router)
     return application
 
 

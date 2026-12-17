@@ -103,6 +103,11 @@ export default function Home({ url, onUrl, onAnalyze, busy, error, errorDetail, 
             </button>
           ))}
         </div>
+        <div className="samples" aria-label="Exam and Judge modes">
+          <span>Full exam suite:</span>
+          <a className="sample-chip" href="/exam">Proctored 2-Round Exam</a>
+          <a className="sample-chip" href="/judge">Judge Console</a>
+        </div>
       </section>
 
       {mode === "lite" && <figure className="demo" aria-label="Example of a viva question about a highlighted line of code">

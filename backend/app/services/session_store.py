@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import tempfile
 from pathlib import Path
@@ -23,10 +24,21 @@ class _StoredSessionBundle(BaseModel):
 
 
 class FileBackedSessionStore:
-    """In-memory + `/tmp` JSON session store requiring no external database."""
+    """In-memory + `/tmp` JSON session store, backed by private Vercel Blob when configured."""
 
-    def __init__(self, base_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        base_dir: Path | None = None,
+        *,
+        use_blob: bool | None = None,
+    ) -> None:
         self._base_dir = base_dir or (Path(tempfile.gettempdir()) / "vivavoce_sessions")
+        if use_blob is None:
+            self._use_blob = base_dir is None and bool(
+                os.environ.get("BLOB_READ_WRITE_TOKEN", "").strip()
+            )
+        else:
+            self._use_blob = use_blob
         self._sessions: dict[str, VivaSession] = {}
         self._analyses: dict[str, RepoAnalysisOutput] = {}
 
@@ -35,20 +47,70 @@ class FileBackedSessionStore:
             return None
         return self._base_dir / f"{session_id}.json"
 
+    def _blob_pathname(self, session_id: str) -> str | None:
+        if not _SAFE_SESSION_ID_RE.match(session_id):
+            return None
+        return f"vivavoce_sessions/{session_id}.json"
+
+    def _save_to_blob(self, session_id: str, payload: str) -> None:
+        if not self._use_blob:
+            return
+        pathname = self._blob_pathname(session_id)
+        if pathname is None:
+            return
+        try:
+            from vercel.blob import sync as vercel_blob
+
+            vercel_blob.put_blob(
+                pathname,
+                payload.encode("utf-8"),
+                access="private",
+                content_type="application/json",
+                add_random_suffix=False,
+                allow_overwrite=True,
+                cache_control_max_age=0,
+            )
+        except Exception as exc:
+            logger.warning("Vercel Blob write skipped (%s)", type(exc).__name__)
+
+    def _load_from_blob(self, session_id: str) -> _StoredSessionBundle | None:
+        if not self._use_blob:
+            return None
+        pathname = self._blob_pathname(session_id)
+        if pathname is None:
+            return None
+        try:
+            from vercel.blob import sync as vercel_blob
+
+            res = vercel_blob.get_blob(pathname, access="private")
+            raw = json.loads(res.body.decode("utf-8"))
+            bundle = _StoredSessionBundle.model_validate(raw)
+        except Exception as exc:
+            if "BlobNotFoundError" not in type(exc).__name__:
+                logger.warning("Vercel Blob read failed (%s)", type(exc).__name__)
+            return None
+        self._sessions[session_id] = bundle.session
+        if bundle.analysis is not None:
+            self._analyses[session_id] = bundle.analysis
+        return bundle
+
     def save(self, session: VivaSession, analysis: RepoAnalysisOutput | None = None) -> None:
         self._sessions[session.session_id] = session
         if analysis is not None:
             self._analyses[session.session_id] = analysis
         existing_analysis = self._analyses.get(session.session_id)
+        bundle = _StoredSessionBundle(session=session, analysis=existing_analysis)
+        payload = bundle.model_dump_json()
+
+        self._save_to_blob(session.session_id, payload)
 
         target = self._session_file(session.session_id)
         if target is None:
             return
         try:
             self._base_dir.mkdir(parents=True, exist_ok=True)
-            bundle = _StoredSessionBundle(session=session, analysis=existing_analysis)
             tmp_path = target.with_suffix(".json.tmp")
-            tmp_path.write_text(bundle.model_dump_json(), encoding="utf-8")
+            tmp_path.write_text(payload, encoding="utf-8")
             tmp_path.replace(target)
         except OSError as exc:
             logger.warning("Session file write skipped (%s)", type(exc).__name__)
@@ -69,6 +131,10 @@ class FileBackedSessionStore:
         return bundle
 
     def get(self, session_id: str) -> VivaSession | None:
+        if self._use_blob:
+            blob_bundle = self._load_from_blob(session_id)
+            if blob_bundle is not None:
+                return blob_bundle.session
         cached = self._sessions.get(session_id)
         if cached is not None:
             return cached
@@ -76,6 +142,10 @@ class FileBackedSessionStore:
         return loaded.session if loaded is not None else None
 
     def get_analysis(self, session_id: str) -> RepoAnalysisOutput | None:
+        if self._use_blob:
+            blob_bundle = self._load_from_blob(session_id)
+            if blob_bundle is not None:
+                return blob_bundle.analysis
         cached = self._analyses.get(session_id)
         if cached is not None:
             return cached

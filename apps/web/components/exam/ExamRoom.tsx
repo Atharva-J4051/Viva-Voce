@@ -223,7 +223,13 @@ export function ExamRoom({ examId: initialId, autoDemo }: ExamRoomProps) {
     );
   }
 
-  if (exam.state === "ready_check") {
+  const isReadyScreen =
+    exam.state === "ready" ||
+    exam.state === "created" ||
+    exam.state === "analyzing" ||
+    exam.state === "consented";
+
+  if (isReadyScreen) {
     return (
       <main className="ready-page">
         <div className="ready-card">
@@ -317,7 +323,7 @@ export function ExamRoom({ examId: initialId, autoDemo }: ExamRoomProps) {
     );
   }
 
-  if (exam.state === "completed") {
+  if (exam.state === "complete") {
     return (
       <main className="exam-stage-root">
         <header className="exam-topbar">
@@ -401,19 +407,19 @@ export function ExamRoom({ examId: initialId, autoDemo }: ExamRoomProps) {
         onTabConflict={setTabConflict}
       >
         <div className="exam-stage-body">
-          {exam.state === "round1" || exam.state === "round1_done" ? (
-            <Round1Stage
-              exam={exam}
-              tabId={tabId}
-              micPromptActiveRef={micPromptActiveRef}
-              onExamUpdate={setExam}
-            />
-          ) : (
+          {exam.state === "round2" ? (
             <Round2TeacherStage
               exam={exam}
               tabId={tabId}
               micPromptActiveRef={micPromptActiveRef}
               onLiveCaption={setLiveCaption}
+              onExamUpdate={setExam}
+            />
+          ) : (
+            <Round1Stage
+              exam={exam}
+              tabId={tabId}
+              micPromptActiveRef={micPromptActiveRef}
               onExamUpdate={setExam}
             />
           )}

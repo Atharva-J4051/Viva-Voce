@@ -1260,10 +1260,14 @@ html { scroll-behavior: smooth; scroll-padding-top: 80px; }
   font-weight: 700;
 }
 .cov-not_asked { background: #eef0f7; color: #7e85a3; }
-.cov-green { background: #daf5e9; color: var(--supported); }
-.cov-amber { background: #ffefcf; color: var(--partial); }
-.cov-red { background: #fde3e7; color: var(--contradicted); }
-.cov-grey { background: #e8eaf2; color: #474d6b; }
+.cov-green,
+.cov-strong { background: #daf5e9; color: var(--supported); }
+.cov-amber,
+.cov-partial { background: #ffefcf; color: var(--partial); }
+.cov-red,
+.cov-weak { background: #fde3e7; color: var(--contradicted); }
+.cov-grey,
+.cov-needs_review { background: #e8eaf2; color: #474d6b; }
 
 /* Final Report & Print-to-PDF */
 .exam-report-page {

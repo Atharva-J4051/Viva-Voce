@@ -1,21 +1,31 @@
 export type ExamState =
-  | "ready_check"
+  | "created"
+  | "analyzing"
+  | "ready"
+  | "consented"
   | "round1"
-  | "round1_done"
+  | "waiting_judge"
   | "round2"
-  | "completed"
+  | "not_passed"
+  | "complete"
   | "finalized";
 
 export type Round1Decision = "passed" | "not_passed" | "waiting";
 export type TrafficLight = "green" | "amber" | "red" | "grey";
 export type AnswerJobStatus =
   | "recorded"
-  | "transcribed"
-  | "evaluating"
+  | "transcribing"
+  | "checking_claims"
+  | "scoring"
   | "scored"
   | "needs_review";
 
-export type CoverageStatus = "not_asked" | TrafficLight;
+export type CoverageStatus =
+  | "not_asked"
+  | "strong"
+  | "partial"
+  | "weak"
+  | "needs_review";
 
 export interface ActiveStudentQuestion {
   question_id: string;

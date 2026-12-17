@@ -62,7 +62,12 @@ export function Round1Stage({
     }
   };
 
-  if (exam.state === "round1_done") {
+  const isGateScreen =
+    exam.state === "waiting_judge" ||
+    exam.state === "not_passed" ||
+    (exam.state === "round1" && !activeQ && exam.round1_status !== null);
+
+  if (isGateScreen) {
     const decision = exam.round1_status || "waiting";
     return (
       <div className="exam-center-card">

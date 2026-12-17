@@ -58,7 +58,7 @@ describe("Round 2 Exam UI components", () => {
 
   it("shows Round 1 gate status without leaking numeric scores", () => {
     const view = makeStudentView({
-      state: "round1_done",
+      state: "not_passed",
       round1_status: "not_passed",
       active_question: null,
     });
@@ -72,6 +72,27 @@ describe("Round 2 Exam UI components", () => {
     );
 
     expect(screen.getByText("Not passed")).toBeInTheDocument();
+    expect(screen.queryByText(/\/10/i)).not.toBeInTheDocument();
+  });
+
+  it("shows Continue to Round 2 when Round 1 passed", () => {
+    const view = makeStudentView({
+      state: "round1",
+      round1_status: "passed",
+      active_question: null,
+    });
+    render(
+      <Round1Stage
+        exam={view}
+        tabId="tab-1"
+        micPromptActiveRef={{ current: false }}
+        onExamUpdate={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: /Continue to Round 2/i }),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/\/10/i)).not.toBeInTheDocument();
   });
 

@@ -355,7 +355,7 @@ export function JudgeConsole({ initialExamId }: { initialExamId?: string }) {
               </div>
             ) : null}
 
-            {view.state === "round1_done" ? (
+            {view.state === "waiting_judge" || view.state === "not_passed" ? (
               <div className="judge-card">
                 <h2>Round 1 Gate ({view.round1_decision || "waiting"})</h2>
                 <p className="exam-muted">

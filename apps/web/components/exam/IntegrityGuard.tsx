@@ -93,7 +93,8 @@ export function IntegrityGuard({
 
   const isActiveExam =
     exam.state === "round1" ||
-    exam.state === "round1_done" ||
+    exam.state === "waiting_judge" ||
+    exam.state === "not_passed" ||
     exam.state === "round2";
 
   // Check screen width >= 900px
